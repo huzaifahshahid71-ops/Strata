@@ -19,6 +19,12 @@ struct StrataSwitchboard: View {
     @State private var category: String?
     @State private var editingLibrary = false
     @State private var newCategory = ""
+    @AppStorage(StrataSwitchboardStyle.key, store: LCUtils.appGroupUserDefault) private var savedStyle = ""
+    @State private var editingStyle = false
+    @State private var systemLight = UIScreen.main.traitCollection.userInterfaceStyle == .light
+    private var style: StrataSwitchboardStyle { .decode(savedStyle) }
+    private var ink: StrataSwitchboardInk { StrataSwitchboardInk(light: style.isLight(systemLight: systemLight)) }
+    private var gameColors: [Color] { (selected.flatMap { StrataGameColors.gradient(artwork, app: $0) }) ?? lastGradient }
     @State private var visible = false
     @State private var busy = false
     @State private var choosingCover = false
@@ -45,10 +51,11 @@ struct StrataSwitchboard: View {
             let tile = max(96, min(geo.size.height * 0.46, 300))
             let items = filtered
             ZStack {
-                // Tinted by the selected game's artwork or icon.
-                LinearGradient(colors: (selected.flatMap { StrataGameColors.gradient(artwork, app: $0) }) ?? lastGradient, startPoint: .topLeading, endPoint: .bottomTrailing)
+                // Tinted by the selected game's artwork or icon, or the colours chosen by the user.
+                let colors = style.colors(game: gameColors, light: ink.light)
+                LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
                     .ignoresSafeArea()
-                    .animation(.easeInOut(duration: 0.35), value: ((selected.flatMap { StrataGameColors.gradient(artwork, app: $0) }) ?? lastGradient).description)
+                    .animation(.easeInOut(duration: 0.35), value: colors.description)
                     .onChange(of: selected.flatMap { StrataGameColors.gradient(artwork, app: $0) }?.description) { _ in if let next = selected.flatMap({ StrataGameColors.gradient(artwork, app: $0) }) { lastGradient = next } }
                 VStack(alignment: .leading, spacing: 0) {
                     statusBar.padding(.horizontal, margin).padding(.top, 10)
@@ -74,7 +81,7 @@ struct StrataSwitchboard: View {
                     Spacer(minLength: 4)
                     shortcutButtons.frame(maxWidth: .infinity)
                     Spacer(minLength: 4)
-                    Divider().overlay(Color.white.opacity(0.12))
+                    Rectangle().fill(ink.line).frame(height: 1)
                     HStack {
                         Image(systemName: "gamecontroller.fill").foregroundStyle(.secondary)
                         Spacer()
@@ -84,7 +91,11 @@ struct StrataSwitchboard: View {
                     }.font(.subheadline).padding(.horizontal, margin).padding(.vertical, 10)
                 }
             }
-        }.foregroundStyle(.white)
+        }.foregroundStyle(ink.text)
+        .environment(\.colorScheme, ink.light ? .light : .dark)
+        .statusBarHidden(ink.light)
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in systemLight = UIScreen.main.traitCollection.userInterfaceStyle == .light }
+        .sheet(isPresented: $editingStyle, onDismiss: bind) { StrataSwitchboardStyleSheet() }
         .background(LiveBoardOrientationLock(mask: .landscape))
         .onAppear { visible = true; selectedKey = filtered.first.map(liveBoardAppKey) ?? ""; bind() }
         .onDisappear { visible = false; controller.stop(); audio.stop() }
@@ -92,7 +103,7 @@ struct StrataSwitchboard: View {
         .onReceive(NotificationCenter.default.publisher(for: LiveBoardControllerInput.pauseNotification)) { _ in controller.stop() }
         .onReceive(NotificationCenter.default.publisher(for: LiveBoardControllerInput.resumeNotification)) { _ in busy = false; bind() }
         .sheet(isPresented: $choosingCover, onDismiss: bind) {
-            LiveBoardWallpaperPicker { image in
+            StrataArtworkPicker(name: apps.first { liveBoardAppKey($0) == coverKey }.map { customization.name($0) } ?? "", shape: .square) { image in
                 if let image { do { try artwork.save(image, for: coverKey, kind: .cover, mode: "switchboard") } catch { artworkError = error.localizedDescription } }
                 choosingCover = false
             }
@@ -127,10 +138,10 @@ struct StrataSwitchboard: View {
                                         VStack(spacing: 8) {
                                             // Name sits above the selected tile only; space is reserved so the row never jumps.
                                             Text(customization.name(app)).font(.system(size: max(15, tile * 0.075), weight: .medium))
-                                                .foregroundStyle(Color(red: 0.25, green: 0.85, blue: 1)).lineLimit(1)
+                                                .foregroundStyle(ink.accent).lineLimit(1)
                                                 .minimumScaleFactor(0.6).frame(width: tile + 10).opacity(isSelected ? 1 : 0)
                                             ZStack {
-                                                Color(white: 0.2)
+                                                ink.tile
                                                 if let cover = artwork.image(for: key, kind: .cover, mode: "switchboard") {
                                                     Image(uiImage: cover).resizable().scaledToFill()
                                                 } else { LiveBoardIconImage(app: app, dark: false).scaledToFit() }
@@ -139,8 +150,8 @@ struct StrataSwitchboard: View {
                                             .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
                                             .padding(5)
                                             .overlay(RoundedRectangle(cornerRadius: radius + 5, style: .continuous)
-                                                .strokeBorder(Color(red: 0.25, green: 0.85, blue: 1), lineWidth: isSelected ? 4 : 0))
-                                            .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
+                                                .strokeBorder(ink.accent, lineWidth: isSelected ? 4 : 0))
+                                            .shadow(color: ink.shadow, radius: 8, y: 4)
                                         }.frame(width: tile + 10)
                                     }.buttonStyle(.plain).id(key)
                                     .strataReorderable(key, all: apps)
@@ -183,6 +194,7 @@ struct StrataSwitchboard: View {
             roundButton("folder.badge.gearshape", label: "Categories and hidden apps", tint: .orange) { editingLibrary = true }
             roundButton("square.grid.2x2.fill", label: "Manage apps", tint: .red) { controller.stop(); openManagement() }
             roundButton("photo.fill", label: "Choose cover artwork", tint: .blue) { if let app = selected { coverKey = liveBoardAppKey(app); choosingCover = true; controller.stop() } }
+            roundButton("paintpalette.fill", label: "Switchboard colors", tint: .green) { controller.stop(); editingStyle = true }
             roundButton("gearshape.fill", label: "App settings", tint: .gray) { if let app = selected { controller.stop(); manage(app) } }
             roundButton("slider.horizontal.3", label: "Interface", tint: .purple) { controller.stop(); openInterface() }
         }.buttonStyle(.plain)
@@ -190,7 +202,7 @@ struct StrataSwitchboard: View {
     private func roundButton(_ symbol: String, label: String, tint: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 20, weight: .semibold)).foregroundStyle(tint)
-                .frame(width: 50, height: 50).background(Circle().fill(Color(white: 0.27)))
+                .frame(width: 50, height: 50).background(Circle().fill(ink.button).shadow(color: ink.light ? .black.opacity(0.12) : .clear, radius: 3, y: 1))
         }.accessibilityLabel(label)
     }
 
@@ -199,7 +211,7 @@ struct StrataSwitchboard: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { busy = false }
     }
     private func bind() {
-        guard visible, !editingLibrary, !choosingCover, !busy else { return }
+        guard visible, !editingLibrary, !editingStyle, !choosingCover, !busy else { return }
         controller.onCommand = { command in
             let items = filtered
             let index = items.firstIndex { liveBoardAppKey($0) == selectedKey } ?? 0

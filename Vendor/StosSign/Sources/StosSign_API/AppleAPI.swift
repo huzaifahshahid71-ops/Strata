@@ -69,7 +69,7 @@ public final class AppleAPI: Sendable {
         let response = try await sendRequestWithURL(requestURL: url, additionalParameters: nil, session: session, team: team)
         
         do {
-            let data = try JSONSerialization.data(withJSONObject: response["devices"] ?? [])
+            let data = try jsonSafeData(response["devices"] ?? [])
             let devices = try JSONDecoder().decode([Device].self, from: data)
             var devicesChecked = devices
             devicesChecked.removeAll(where: { types != $0.type })
@@ -133,7 +133,7 @@ public final class AppleAPI: Sendable {
         }
         
         do {
-            let jsonData = try JSONSerialization.data(withJSONObject: deviceDictionary, options: [])
+            let jsonData = try jsonSafeData(deviceDictionary)
             let device = try JSONDecoder().decode(Device.self, from: jsonData)
             return device
         } catch {
@@ -164,7 +164,7 @@ public final class AppleAPI: Sendable {
         
         let response = try await sendServicesRequest(originalRequest: request, additionalParameters: ["filter[platform]": "IOS"], session: session, team: team)
         
-        guard let data = try? JSONSerialization.data(withJSONObject: response["data"] ?? []) else {
+        guard let data = try? jsonSafeData(response["data"] ?? []) else {
             if let data = response["error"] as? String {
                 throw AppleAPIError.customError(code: 0, message: data)
             }
@@ -396,7 +396,7 @@ public final class AppleAPI: Sendable {
         
         let response = try await sendRequestWithURL(requestURL: url, additionalParameters: nil, session: session, team: team)
         
-        guard let data = try? JSONSerialization.data(withJSONObject: response["applicationGroupList"] ?? []) else {
+        guard let data = try? jsonSafeData(response["applicationGroupList"] ?? []) else {
             if let data = response["error"] as? String {
                 throw AppleAPIError.customError(code: 0, message: data)
             }
@@ -429,7 +429,7 @@ public final class AppleAPI: Sendable {
             throw AppleAPIError.badServerResponse
         }
         
-        guard let data = try? JSONSerialization.data(withJSONObject: dictionary) else {
+        guard let data = try? jsonSafeData(dictionary) else {
             throw AppleAPIError.badServerResponse
         }
         
@@ -718,7 +718,7 @@ public final class AppleAPI: Sendable {
             throw AppleAPIError.badServerResponse
         }
         
-        let jsonData = try JSONSerialization.data(withJSONObject: dictionary)
+        let jsonData = try jsonSafeData(dictionary)
         
         guard let account = try? JSONDecoder().decode(Account.self, from: jsonData) else {
             throw AppleAPIError.badServerResponse
@@ -734,6 +734,23 @@ public enum SignError: Int, Error {
     case missingAppBundle
     case missingInfoPlist
     case missingProvisioningProfile
+}
+
+/// Apple's property lists can hold dates and data. JSONSerialization raises an Objective-C exception for those,
+/// which Swift can't catch and which closes the app, so they are turned into strings first.
+func jsonSafe(_ value: Any) -> Any {
+    switch value {
+    case let dictionary as [String: Any]: return dictionary.mapValues(jsonSafe)
+    case let array as [Any]: return array.map(jsonSafe)
+    case let date as Date: return date.iso8601()
+    case let data as Data: return data.base64EncodedString()
+    default: return value
+    }
+}
+func jsonSafeData(_ value: Any) throws -> Data {
+    let safe = jsonSafe(value)
+    guard JSONSerialization.isValidJSONObject(safe) else { throw AppleAPIError.badServerResponse }
+    return try JSONSerialization.data(withJSONObject: safe)
 }
 
 extension Date {

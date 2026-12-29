@@ -195,7 +195,7 @@ struct LCAppSettingsView: View {
                             }
                             picker.delegate = documentPickerCoordinator
 
-                            if let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
+                            if let windowScene = LCUtils.strataMainScene(),
                                let rootViewController = windowScene.windows.first?.rootViewController {
                                 rootViewController.present(picker, animated: true)
                             }

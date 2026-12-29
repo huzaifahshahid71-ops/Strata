@@ -37,7 +37,7 @@ struct LiveBoardJITSetup: View {
                             .keyboardType(.decimalPad).autocorrectionDisabled()
                         TextField("Remote pairing port", text: $remotePairPort)
                             .keyboardType(.numberPad)
-                        Text("Copy the Device IP/Endpoint and RemotePair Port from your working SideStore connection. This does not change VPN settings.").font(.footnote).foregroundStyle(.secondary)
+                        Text("Leave these as they are unless you changed the addresses in LocalDevVPN. This does not change VPN settings.").font(.footnote).foregroundStyle(.secondary)
                     }.disabled(session.busy)
                     Section("Connection check") {
                         Button("Prepare device") { perform("prepare") }.disabled(session.busy || !hasPairing)

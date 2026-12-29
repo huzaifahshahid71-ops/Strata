@@ -114,6 +114,11 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             openNavigationView(view: AnyView(StrataPhoneAppsView()))
             return
         }
+        // Addons are managed like built-in apps: their page in Addons, not the guest app settings.
+        if StrataAddonManager.isAddon(app), let addon = StrataAddonCatalog.manifest(forBundleID: app.appInfo.bundleIdentifier()) {
+            openNavigationView(view: AnyView(StrataAddonDetailView(addon: addon)))
+            return
+        }
         if app.appInfo is BuiltInSideStoreAppInfo {
             sharedModel.selectedTab = .settings
         } else {
@@ -122,7 +127,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     }
 
     var filteredApps: [LCAppModel] {
-        let apps = sortedApps
+        let addons = StrataAddonManager.installedBundleIDs()
+        let apps = addons.isEmpty ? sortedApps : sortedApps.filter { !addons.contains($0.appInfo.bundleIdentifier() ?? "") }
         if searchContext.debouncedQuery.isEmpty {
             return apps
         } else {
@@ -172,7 +178,10 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                                         launchWithJIT: { app in Task { await launchFromLiveBoard(app, forceJIT: true) } },
                                         launchInGameMode: { app in Task { await launchFromLiveBoard(app, gameMode: true) } },
                                         launchWithMetalHUD: { app in Task { await launchFromLiveBoard(app, metalHUD: true) } },
-                                        launchMultitask: { app in Task { await launchFromLiveBoard(app, multitask: true) } })
+                                        launchMultitask: { app in Task { await launchFromLiveBoard(app, multitask: true) } },
+                                        installFile: sharedModel.multiLCStatus == 2 ? nil : { choosingIPA = true },
+                                        installLink: sharedModel.multiLCStatus == 2 ? nil : { Task { await startInstallFromUrl() } },
+                                        installing: installprogressVisible ? Double(installProgressPercentage) : nil)
                 } else if !manageLibrary {
                     LiveBoardConsoleScreen(apps: launcherApps, mode: liveBoardMode,
                                            launch: { app in await launchFromLiveBoard(app) },
@@ -357,6 +366,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             }
         }
         .navigationViewStyle(StackNavigationViewStyle())
+        // Screen time counts whichever interface is in use.
+        .onAppear { if #available(iOS 16.0, *) { StrataPlaytime.shared.front = { MultitaskDockManager.shared.playingKey() } } }
         .alert("lc.common.error".loc, isPresented: $errorShow){
             Button("lc.common.ok".loc, action: {
             })
@@ -607,7 +618,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         // unless the user explicitly asked for a multitask window.
         let category = LiveBoardSharedCategories.category(forKey: liveBoardAppKey(app))
         // With seamless switching, Game Mode already applies to Strata as a whole; keep games switchable.
-        let seamless = LCUtils.appGroupUserDefault.object(forKey: "StrataSeamlessSwitching") as? Bool ?? true
+        let seamless = StrataExternalDisplay.needsSeparateProcess || (LCUtils.appGroupUserDefault.object(forKey: "StrataSeamlessSwitching") as? Bool ?? false)
         let automaticGameMode = !seamless && multitask != true && (category == "Games" || category == "Ports")
         do {
             try await app.launchFromLibrary(multitask: multitask, forceJIT: forceJIT, gameMode: gameMode || automaticGameMode, metalHUD: metalHUD)
@@ -1181,7 +1192,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             }
         }
         
-        if appFound == nil && bundleId == "builtinSideStore" {
+        if appFound == nil && bundleId == "builtinSideStore" && UserDefaults.sideStoreExist() {
             appFound = LCAppModel(appInfo: BuiltInSideStoreAppInfo.shared)
         }
         

@@ -1,3 +1,4 @@
+#import "StrataGuestDisplay.h"
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #include <dlfcn.h>
@@ -70,7 +71,7 @@ static void showDlerrAlert(NSString *error) {
     [alert addAction:cancelAction];
     window.rootViewController = [UIViewController new];
     window.windowLevel = 1000;
-    window.windowScene = (id)UIApplication.sharedApplication.connectedScenes.anyObject;
+    window.windowScene = StrataGuestMainScene();
     [window makeKeyAndVisible];
     [window.rootViewController presentViewController:alert animated:YES completion:nil];
     objc_setAssociatedObject(alert, @"window", window, OBJC_ASSOCIATION_RETAIN_NONATOMIC);

@@ -22,6 +22,9 @@
 + (NSBundle*)findBundleWithBundleId:(NSString*)bundleId isSharedAppOut:(bool*)isSharedAppOut;
 + (void)dumpPreferenceToPath:(NSString*)plistLocationTo dataUUID:(NSString*)dataUUID;
 + (NSString*)findDefaultContainerWithBundleId:(NSString*)bundleId;
+/// The folder of a container that was added with "external data". A folder inside Strata's own Documents needs no permission
+/// from iOS, and its bookmark stops giving one after a restart, so that isn't an error.
++ (nullable NSURL *)strataContainerURLForBookmark:(nonnull NSData *)bookmark documents:(nonnull NSString *)documents error:(NSError *_Nullable *_Nullable)error;
 + (NSArray<NSString*>*)lcUnorderedUrlSchemes;
 + (NSArray<NSString*>*)lcUrlSchemes;
 @end

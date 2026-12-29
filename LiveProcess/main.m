@@ -8,6 +8,7 @@
 #import <dlfcn.h>
 #import "StrataJITGuestGate.h"
 #import "StrataGuestMemory.h"
+#import "StrataRAM.h"
 #import "../LiveContainer/LCSharedUtils.h"
 #import "../LiveContainer/StrataRuntimePath.h"
 #import <UIKit/UIKit.h>
@@ -15,6 +16,9 @@
 #import "../LiveContainer/utils.h"
 #import "../LiveContainer/Tweaks/Tweaks.h"
 #import "../SideStoreSupport/XPCServer.h"
+#import "../LiveContainer/LivePlugInSupport/PrivateXPC.h"
+#import "../LiveContainer/LivePlugInSupport/LivePlugInServer.h"
+#import "../LiveContainer/LCSharedUtils.h"
 
 @interface LiveProcessHandler : NSObject<NSExtensionRequestHandling>
 @end
@@ -45,10 +49,8 @@ int LiveProcessMain(int argc, char *argv[]) {
     // Ensure app info is delivered
     NSDictionary *appInfo = LiveProcessHandler.retrievedAppInfo;
     NSCAssert(appInfo, @"Failed to retrieve app info");
-    NSDictionary *guestExtension = appInfo[@"LCGuestExtension"];
-    if (guestExtension) {
-        return LCRunGuestExtension(guestExtension, LiveProcessHandler.extensionContext);
-    }
+    // Strata RAM test processes (memory holder / probe) run no guest app.
+    if (appInfo[StrataRAMRoleKey]) return StrataRAMRoleMain(appInfo);
     
     // Check if we received a request to execute a custom payload
     NSString *customPayloadDylib = appInfo[@"customPayloadDylib"];
@@ -160,8 +162,22 @@ static void* hook_dlopen(void* dyldApiInstancePtr, const char* path, int mode) {
     }
 }
 
+extern int LivePlugInMain(int argc, char *argv[], char *envp[], char *apple[]);
 // Extension entry point
 int NSExtensionMain(int argc, char *argv[], char *envp[], char *apple[]) {
+    xpc_object_t properties = launch_copy_extension_properties_for_pid(getpid());
+    pid_t expectedHostPID = (pid_t)xpc_dictionary_get_int64(properties, "XPCExtensionHostPID");
+
+    NSString *appGroup = LCSharedUtils.appGroupID;
+
+    NSString *service = LCLivePlugInServiceName(appGroup, expectedHostPID);
+    mach_port_t port = MACH_PORT_NULL;
+    kern_return_t status = bootstrap_look_up(bootstrap_port, service.UTF8String, &port);
+    if (status == KERN_SUCCESS && MACH_PORT_VALID(port)) {
+        mach_port_deallocate(mach_task_self(), port);
+        return LivePlugInMain(argc, argv, envp, apple);
+    }
+    
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wundeclared-selector"
     method_setImplementation(class_getInstanceMethod(NSClassFromString(@"NSXPCDecoder"), @selector(_validateAllowedClass:forKey:allowingInvocations:)), (IMP)hook_do_nothing);

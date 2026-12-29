@@ -13,12 +13,15 @@ final class LiveBoardControllerInput: ObservableObject {
     var onCommand: ((Command) -> Void)?
     private static let owners = NSMapTable<GCExtendedGamepad, LiveBoardControllerInput>.weakToWeakObjects()
     private var active = false
+    /// The one that steers the interface on the screen, for the touchpad (StrataPhoneCover).
+    private(set) static weak var current: LiveBoardControllerInput?
     private var observers: [NSObjectProtocol] = []
     private var profiles: [(GCExtendedGamepad, GCExtendedGamepadValueChangedHandler?)] = []
     private var repeatTask: Task<Void, Never>?
     private var heldDirection: Command?
 
     func start() {
+        Self.current = self
         guard !active else {
             for controller in GCController.controllers() { attach(controller) }
             return
@@ -41,6 +44,7 @@ final class LiveBoardControllerInput: ObservableObject {
     }
     func stop() {
         onCommand = nil
+        if Self.current === self { Self.current = nil }
         guard active else { return }
         active = false
         repeatTask?.cancel(); repeatTask = nil; heldDirection = nil

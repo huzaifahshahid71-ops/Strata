@@ -1,5 +1,6 @@
 import SwiftUI
 import ImageIO
+import Combine
 
 /// User-owned artwork stays outside executable guest bundles.
 @MainActor final class LiveBoardArtworkStore: ObservableObject {
@@ -10,6 +11,7 @@ import ImageIO
     private var requests: [String: UUID] = [:]
     private var missing = Set<String>()
     private var mappingCache: [String: String]?
+    private var changes: AnyCancellable?
 
     private var mappings: [String: String] {
         if let mappingCache { return mappingCache }
@@ -21,7 +23,10 @@ import ImageIO
             directory: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Artwork", isDirectory: true),
             legacyDirectory: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("LiveBoard/Artwork", isDirectory: true))
     }
-    init() { cache.totalCostLimit = 64 * 1024 * 1024; reloadFromDisk() }
+    init() {
+        cache.totalCostLimit = 64 * 1024 * 1024; reloadFromDisk()
+        changes = NotificationCenter.default.publisher(for: .strataArtworkChanged).receive(on: DispatchQueue.main).sink { [weak self] _ in self?.reloadFromDisk() }
+    }
     func reloadFromDisk() {
         mappingCache = nil
         if let migrated = try? files.migrate(mappings) {

@@ -5,6 +5,7 @@ struct LCStorageManagementView: View {
     @EnvironmentObject private var sharedModel: SharedModel
     @StateObject private var model = LCStorageManagementModel()
     @State private var refreshed: Bool = false
+    @State private var trash: [StrataTrash.Item] = []
 
     var body: some View {
         Form {
@@ -19,6 +20,7 @@ struct LCStorageManagementView: View {
             Section {
                 NavigationLink { LCDataManagementView() } label: { Text("lc.settings.dataManagement".loc) }
             }
+            StrataTrashSection(items: $trash) { Task { await model.refresh(apps: sharedModel.apps, hiddenApps: sharedModel.hiddenApps, force: true) } }
             if model.skippedEntries > 0 { Section { Text("Some files changed or could not be read during the scan. Totals may exclude them; tap Recalculate to retry.").font(.caption).foregroundStyle(.secondary) } }
             if let date = model.lastCalculated { Section { Text("Last calculated: " + date.formatted()).font(.caption).foregroundStyle(.secondary) } }
             LCInstalledAppsSection(breakdown: model.breakdown)
@@ -28,6 +30,7 @@ struct LCStorageManagementView: View {
         .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("Recalculate") { Task { await model.refresh(apps: sharedModel.apps, hiddenApps: sharedModel.hiddenApps, force: true) } }.disabled(model.isCalculating) } }
         .onChange(of: sharedModel.isHiddenAppUnlocked) { _ in model.clearForPrivacyChange(); Task { await refresh() } }
         .task {
+            trash = await StrataTrash.load()
             if !refreshed {
                 await refresh()
                 refreshed = true

@@ -4,7 +4,18 @@ import UIKit
 @MainActor enum LiveBoardOrientation {
     static var mask: UIInterfaceOrientationMask = .allButUpsideDown
     static var owner: UUID?
-    static func apply(_ next: UIInterfaceOrientationMask, window: UIWindow?) {
+    /// The Home Screen turns freely on iPad; on an external display Strata stays landscape, like the display.
+    private static func adjusted(_ next: UIInterfaceOrientationMask) -> UIInterfaceOrientationMask {
+        if StrataExternalDisplay.active { return .landscape }
+        if UIDevice.current.userInterfaceIdiom == .pad, next == .portrait || next == .allButUpsideDown { return .all }
+        return next
+    }
+    static var requested: UIInterfaceOrientationMask = .allButUpsideDown
+    /// Applies the last request again after a display was connected or disconnected.
+    static func refresh(window: UIWindow?) { apply(requested, window: window) }
+    static func apply(_ wanted: UIInterfaceOrientationMask, window: UIWindow?) {
+        requested = wanted
+        let next = adjusted(wanted)
         let changed = mask != next
         mask = next
         guard let scene = window?.windowScene else { return }

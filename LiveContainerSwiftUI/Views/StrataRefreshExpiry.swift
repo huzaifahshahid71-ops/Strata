@@ -10,13 +10,7 @@ enum StrataRefreshExpiry {
     }
     static func installedExpiry() -> Date? {
         guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"), let data = try? Data(contentsOf: url) else { return nil }
-        return decode(data)
-    }
-    static func shouldRemind(now: Date, expiry: Date?, lastSuccess: Date?, intervalDays: Int) -> Bool {
-        let interval = TimeInterval(max(1, min(5, intervalDays)) * 86400)
-        if let expiry, expiry.timeIntervalSince(now) <= 48 * 3600 { return true }
-        if let lastSuccess { return now.timeIntervalSince(lastSuccess) >= interval }
-        // A new installation has no refresh history: use the profile's expiry instead of guessing.
-        return expiry == nil
+        // A profile-only refresh renews the profile on the iPhone, not the copy inside Strata.
+        return [decode(data), StrataRenewedExpiry.current()].compactMap { $0 }.max()
     }
 }

@@ -270,7 +270,7 @@ class LCAppModel: ObservableObject, Hashable {
         // Seamless switching: run each app in its own process, full screen, so switching brings its
         // window to the front instead of relaunching Strata. Explicit in-process requests (HostJIT,
         // Classic Mode, Request Game Mode = multitask false) keep the old path.
-        let seamless = (LCUtils.appGroupUserDefault.object(forKey: "StrataSeamlessSwitching") as? Bool ?? true)
+        let seamless = (StrataExternalDisplay.needsSeparateProcess || (LCUtils.appGroupUserDefault.object(forKey: "StrataSeamlessSwitching") as? Bool ?? false))
             && !hostJIT && classicMode == 0 && multitask == nil && !preferredMultitask
             // The built-in SideStore lives inside Strata and can't run in a LiveProcess.
             && bundleIdOverride == nil && !(appInfo is BuiltInSideStoreAppInfo)
@@ -409,7 +409,16 @@ class LCAppModel: ObservableObject, Hashable {
                 }
             }
         } else if multitask, #available(iOS 16.0, *) {
-            try await LCUtils.launchMultitaskGuestApp(appInfo.displayName())
+            if seamless, #available(iOS 17.4, *) {
+                let pid: NSNumber = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<NSNumber, Error>) in
+                    LCUtils.launchMultitaskGuestApp(appInfo.displayName(), fullScreen: true) { pid, error in
+                        if let pid { continuation.resume(returning: pid) } else { continuation.resume(throwing: error ?? "Failed to obtain PID from LiveProcess") }
+                    }
+                }
+                await MainActor.run { LCUtils.strataPresentFullscreenGuest(withPID: pid.int32Value) }
+            } else {
+                try await LCUtils.launchMultitaskGuestApp(appInfo.displayName())
+            }
         } else {
             if #available(iOS 26.0, *), FileManager.default.fileExists(atPath: "\(appInfo.bundlePath()!)/Frameworks/MetalANGLE.framework/MetalANGLE") {
                 let fileContents = "\(appInfo.bundlePath()!)/Frameworks/MetalANGLE.framework/MetalANGLE".data(using: .utf8)

@@ -56,7 +56,13 @@
     if ([gesture isKindOfClass:UIPanGestureRecognizer.class] && objc_getAssociatedObject(gesture.view, @selector(cardPanned:))) return NO;
     return YES;
 }
+static BOOL StrataSwitcherEnabled(NSString *group) {
+    id value = [[[NSUserDefaults alloc] initWithSuiteName:group] objectForKey:@"StrataSwitcherEnabled"];
+    return value ? [value boolValue] : YES;
+}
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
+    // App Switcher off: the three-finger tap is left to the app (games often use it), except to close an open switcher.
+    if ([gesture isKindOfClass:UITapGestureRecognizer.class] && ((UITapGestureRecognizer *)gesture).numberOfTouchesRequired == 3 && !self.panel && !StrataSwitcherEnabled(self.group)) return NO;
     if (![gesture isKindOfClass:UIPanGestureRecognizer.class] || !objc_getAssociatedObject(gesture.view, @selector(cardPanned:))) return YES;
     CGPoint velocity = [(UIPanGestureRecognizer *)gesture velocityInView:gesture.view];
     return velocity.y < 0 && fabs(velocity.y) > fabs(velocity.x) * 1.2;   // mostly-vertical, upward
@@ -619,6 +625,39 @@ static const CGFloat StrataDeckHeader = 36;   // icon row + gap above each card
     [window makeKeyAndVisible];
 }
 @end
+/// Adapted from Omni by HKL95 (https://github.com/HKL95/Omni), AGPL-3.0.
+/// Counts how long an app that shares Strata's process is played, in a small file Strata adds up later.
+/// Apps in their own process are counted by Strata itself. Only listens; nothing in the app is changed.
+static void StrataCountPlaytime(NSString *group, NSString *key) {
+    NSURL *root = [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:group];
+    id counting = [[[NSUserDefaults alloc] initWithSuiteName:group] objectForKey:@"StrataPlaytime"];
+    if (!root || [key isEqualToString:@"builtin:sidestore"] || (counting && ![counting boolValue])) return;
+    NSURL *folder = [root URLByAppendingPathComponent:@"Library/StrataPlaytime/Sessions"];
+    [NSFileManager.defaultManager createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:nil];
+    __block NSString *identifier = nil;
+    __block CFTimeInterval began = 0;
+    __block NSTimeInterval start = 0;
+    void (^save)(BOOL) = ^(BOOL done) {
+        if (!identifier) return;
+        NSDictionary *stretch = @{@"id": identifier, @"key": key, @"start": @(start), @"updated": @(NSDate.date.timeIntervalSince1970),
+                                  @"seconds": @(CACurrentMediaTime() - began), @"done": @(done)};
+        NSData *data = [NSJSONSerialization dataWithJSONObject:stretch options:0 error:nil];
+        [data writeToURL:[folder URLByAppendingPathComponent:[identifier stringByAppendingString:@".json"]] options:NSDataWritingAtomic error:nil];
+        if (done) identifier = nil;
+    };
+    void (^begin)(void) = ^{
+        if (identifier) return;
+        identifier = NSUUID.UUID.UUIDString; began = CACurrentMediaTime(); start = NSDate.date.timeIntervalSince1970;
+    };
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { begin(); }];
+    for (NSString *name in @[UIApplicationWillResignActiveNotification, UIApplicationWillTerminateNotification])
+        [center addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { save(YES); }];
+    NSTimer *timer = [NSTimer scheduledTimerWithTimeInterval:30 repeats:YES block:^(NSTimer *timer) { save(NO); }];
+    timer.tolerance = 5;
+    if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) begin();
+}
+
 void StrataStartGuestControls(NSString *group, NSString *appName, BOOL separateProcess) {
     StrataStartGuestControlsWithIdentity(group, appName, separateProcess, nil);
 }
@@ -630,6 +669,7 @@ void StrataStartGuestControlsWithIdentity(NSString *group, NSString *appName, BO
         controls.group = group;
         controls.appName = appName.lastPathComponent ?: @"Strata";
         controls.currentKey = key;
+        if (!separateProcess && key) StrataCountPlaytime(group, key);
         controls.separateProcess = separateProcess;
         controls.installedWindows = [NSHashTable weakObjectsHashTable];
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
@@ -657,6 +697,7 @@ void StrataToggleHostControls(UIWindow *window) {
         host = [StrataGuestControls new]; host.group = [LCSharedUtils appGroupID]; host.appName = @"Strata";
         host.hostMode = YES; host.installedWindows = [NSHashTable weakObjectsHashTable];
     }
+    if (!host.panel && !StrataSwitcherEnabled(host.group)) return;
     host.currentKey = strataFrontKeyProvider ? strataFrontKeyProvider() : nil;
     [host toggleFromWindow:window];
 }

@@ -29,18 +29,22 @@ struct StrataToolsPage: View {
     }
     private var wide: [String: Bool] { (try? JSONDecoder().decode([String: Bool].self, from: Data(widths.utf8))) ?? [:] }
     private var glass: [String: Bool] { (try? JSONDecoder().decode([String: Bool].self, from: Data(styles.utf8))) ?? [:] }
-    private var rows: [[Tool]] {
+    private func units(_ row: [Tool]) -> Int { row.reduce(0) { $0 + (wide[$1.id] == true ? 2 : 1) } }
+    private func rows(_ columns: Int) -> [[Tool]] {
         var result: [[Tool]] = []
         for tool in visibleTools {
-            if wide[tool.id] == true { result.append([tool]) }
-            else if let last = result.last, last.count == 1, wide[last[0].id] != true { result[result.count - 1].append(tool) }
+            if let last = result.last, units(last) + units([tool]) <= columns { result[result.count - 1].append(tool) }
             else { result.append([tool]) }
         }
         return result
     }
     var body: some View {
         GeometryReader { geometry in
-            let side = max(1, (geometry.size.width - 60) / 2)
+            // Two columns on iPhone; iPad and TV fit more tiles instead of making them gigantic.
+            let width = min(geometry.size.width, 1080) - 44
+            let columns = geometry.size.width < 500 ? 2 : max(3, Int((width + 16) / 196))
+            let side = max(1, (width - 16 * CGFloat(columns - 1)) / CGFloat(columns))
+            let rows = rows(columns)
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 16) {
                     if editing {
@@ -60,12 +64,12 @@ struct StrataToolsPage: View {
                             ForEach(rows[index]) { tool in
                                 card(tool, width: wide[tool.id] == true ? side * 2 + 16 : side, height: side)
                             }
-                            if rows[index].count == 1 && wide[rows[index][0].id] != true { Spacer(minLength: 0) }
+                            if units(rows[index]) < columns { Spacer(minLength: 0) }
                         }
                     }
                 }
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: savedLayout)
-                .padding(.horizontal, 22).padding(.top, 16).padding(.bottom, 36)
+                .frame(width: width).frame(maxWidth: .infinity).padding(.top, 16).padding(.bottom, 36)
             }
             .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.018), .init(color: .black, location: 0.97), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
             .accessibilityIdentifier("home.controls.scroll")

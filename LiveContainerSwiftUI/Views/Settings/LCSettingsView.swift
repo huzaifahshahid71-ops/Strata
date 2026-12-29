@@ -112,7 +112,9 @@ struct LCSettingsView: View {
                                 Text("lc.settings.removeCertificate".loc)
                             }
                         }
-                        if store == .AltStore || store == .SideStore {
+                        if store == .SideStore {
+                            NavigationLink { StrataAppleAccountView() } label: { Text("Apple Account & Signing") }
+                        } else if store == .AltStore {
                             Button {
                                 Task{ await importCertificateFromSideStore() }
                             } label: {

@@ -1,7 +1,7 @@
 import SwiftUI
 
-private enum LiveBoardMode: String, CaseIterable, Identifiable {
-    case ios, cinematic, bigPicture, switchboard, shelf, arcade
+enum LiveBoardMode: String, CaseIterable, Identifiable {
+    case ios, cinematic, bigPicture, switchboard, shelf, arcade, coverFlow, wheel, theater
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -11,6 +11,9 @@ private enum LiveBoardMode: String, CaseIterable, Identifiable {
         case .switchboard: return "Switchboard"
         case .shelf: return "Shelf"
         case .arcade: return "Arcade"
+        case .coverFlow: return "Cover Flow"
+        case .wheel: return "Wheel"
+        case .theater: return "Theater"
         }
     }
     var symbol: String {
@@ -21,6 +24,9 @@ private enum LiveBoardMode: String, CaseIterable, Identifiable {
         case .switchboard: return "rectangle.split.3x1.fill"
         case .shelf: return "square.grid.3x2.fill"
         case .arcade: return "app.badge.fill"
+        case .coverFlow: return "square.stack.3d.down.right.fill"
+        case .wheel: return "dial.medium.fill"
+        case .theater: return "play.tv.fill"
         }
     }
     var detail: String {
@@ -31,6 +37,9 @@ private enum LiveBoardMode: String, CaseIterable, Identifiable {
         case .switchboard: return "A clean horizontal game row with controller navigation."
         case .shelf: return "A full-screen poster grid tinted by the selected game."
         case .arcade: return "A full-screen grid of rounded app tiles tinted by the selected game."
+        case .coverFlow: return "Posters in 3D that turn as you flick through them."
+        case .wheel: return "Your games on a turning wheel, beside full-screen artwork."
+        case .theater: return "A row of posters for each category, under the selected game's artwork."
         }
     }
 }
@@ -42,7 +51,7 @@ struct LiveBoardRootView: View {
     @State private var interfacePresented = false
     @State private var settingsPresented = false
     @AppStorage("StrataResumeAfterSystemClose", store: LCUtils.appGroupUserDefault) private var resumeAfterSystemClose = false
-    @AppStorage("StrataKeepGuestAlive", store: LCUtils.appGroupUserDefault) private var keepGuestAlive = false
+    @AppStorage("StrataKeepGuestAlive", store: LCUtils.appGroupUserDefault) private var keepGuestAlive = true
     @State private var destinationPresented = false
 
     var body: some View {

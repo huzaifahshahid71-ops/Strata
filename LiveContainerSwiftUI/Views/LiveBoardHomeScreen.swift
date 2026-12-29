@@ -20,10 +20,16 @@ struct LiveBoardHomeScreen: View {
     var launchInGameMode: ((LCAppModel) -> Void)? = nil
     var launchWithMetalHUD: ((LCAppModel) -> Void)? = nil
     var launchMultitask: ((LCAppModel) -> Void)? = nil
+    var installFile: (() -> Void)? = nil
+    var installLink: (() -> Void)? = nil
+    /// Progress of an app being installed, nil when idle.
+    var installing: Double? = nil
+    @State private var uninstalling: LCAppModel?
     @ObservedObject private var appCustomization = LiveBoardAppCustomization.shared
     @State private var appearanceApp: LiveBoardAppearanceSelection?
     @State private var jitSetup = false
     @State private var storageSetup = false
+    @State private var playtimePage = false
     @State private var memorySetup = false
     @State private var refreshSetup = false
     @State private var runtimeSetup = false
@@ -38,7 +44,7 @@ struct LiveBoardHomeScreen: View {
     @State private var categoryName = ""
     @State private var categoryApp: String?
 
-    @AppStorage("LiveBoardHomeLayout", store: LCUtils.appGroupUserDefault) private var savedLayout = ""
+    @AppStorage(LiveBoardHomeLayout.storageKey(scheme: LCUtils.appUrlScheme()), store: LCUtils.appGroupUserDefault) private var savedLayout = ""
     @AppStorage("LiveBoardFavorites", store: LCUtils.appGroupUserDefault) private var favorites = "[]"
     @AppStorage("LiveBoardCategories", store: LCUtils.appGroupUserDefault) private var categories = "{}"
     @AppStorage("LiveBoardLargeIcons", store: LCUtils.appGroupUserDefault) private var largeIcons = false
@@ -86,6 +92,12 @@ struct LiveBoardHomeScreen: View {
     @State private var folderName = ""
     @State private var wallpaperError: String?
 
+    @State private var recents: [String] = []
+    private func metrics(_ size: CGSize) -> StrataHomeMetrics {
+        StrataHomeMetrics(size: size, largeIcons: largeIcons, editing: editing) { columns, rows in
+            layout.pages.allSatisfy { StrataHomeMetrics.arrange($0, layout: layout, columns: columns, rows: rows) != nil }
+        }
+    }
     private var appKeys: [String] { apps.map(liveBoardAppKey) }
     @State private var appMap: [String: LCAppModel] = [:]
     private var favoriteKeys: [String] { (try? JSONDecoder().decode([String].self, from: Data(favorites.utf8))) ?? [] }
@@ -96,16 +108,18 @@ struct LiveBoardHomeScreen: View {
 
     var body: some View {
         GeometryReader { geometry in
+            let metrics = metrics(geometry.size)
             ZStack {
                 StrataPagingBackdrop(motion: pagerMotion, count: layout.pages.count,
                     sharp: AnyView(background), blurred: AnyView(wallpaperSurface(animate: false)))
                 ZStack(alignment: .bottom) {
-                    StrataHomePager(pages: pagerPages(width: geometry.size.width, height: geometry.size.height), selection: $page, motion: pagerMotion, scrollingEnabled: openFolder == nil && expandedCategory == nil && !searching, reduceMotion: reduceMotion)
+                    StrataHomePager(pages: pagerPages(width: geometry.size.width, height: geometry.size.height, metrics: metrics), selection: $page, motion: pagerMotion, scrollingEnabled: openFolder == nil && expandedCategory == nil && !searching, reduceMotion: reduceMotion)
                         .blur(radius: openFolder == nil ? 0 : 18)
                     StrataPagingDock(motion: pagerMotion, count: layout.pages.count, width: geometry.size.width,
                         content: AnyView(VStack(spacing: 0) {
-                            pageControl.padding(.bottom, 18)
-                            dock(width: geometry.size.width).padding(.horizontal, 12).padding(.bottom, -22)
+                            pageControl.padding(.bottom, metrics.big ? (metrics.low ? 6 : 14) : 18)
+                            if metrics.big { floatingDock(metrics, width: geometry.size.width).padding(.bottom, metrics.low ? 2 : 6) }
+                            else { dock(width: geometry.size.width).padding(.horizontal, 12).padding(.bottom, -22) }
                         }.blur(radius: openFolder == nil ? 0 : 18)))
                 }
                 .blur(radius: searching ? 14 : 0)
@@ -115,6 +129,14 @@ struct LiveBoardHomeScreen: View {
                     VStack {
                         HStack {
                             Menu {
+                                if installFile != nil || installLink != nil {
+                                    Menu {
+                                        if let installFile { Button("From Files (IPA)", systemImage: "folder", action: installFile) }
+                                        if let installLink { Button("From a Link", systemImage: "link", action: installLink) }
+                                        if !secondaryInstance { Button("From Sources", systemImage: "books.vertical") { openTab(.sources) } }
+                                    } label: { Label("Install Apps", systemImage: "square.and.arrow.down") }
+                                    .disabled(installing != nil)
+                                }
                                 Button("Customize", systemImage: "paintbrush") { customizing = true }
                                 Button("Add widget", systemImage: "plus.square") { addingWidget = true }
                                 Button("Manage pages", systemImage: "square.on.square") { managingPages = true }
@@ -131,8 +153,17 @@ struct LiveBoardHomeScreen: View {
                 }
                 if let name = expandedCategory { expandedCategoryView(name).zIndex(5) }
                 if searching { searchOverlay(height: geometry.size.height) }
+                if let installing {
+                    VStack {
+                        HStack(spacing: 12) {
+                            Text("Installing…").font(.system(size: 15, weight: .medium))
+                            ProgressView(value: min(1, max(0, installing))).frame(width: 120).tint(.white)
+                        }.padding(.horizontal, 18).padding(.vertical, 10).liveBoardGlass(radius: 20, interactive: false)
+                        Spacer()
+                    }.padding(.top, editing ? 44 : 4).allowsHitTesting(false).accessibilityElement(children: .combine).accessibilityIdentifier("home.installing")
+                }
                 if let id = openFolder, let folder = layout.folders.first(where: { $0.id == id }) {
-                    folderOverlay(folder, width: geometry.size.width)
+                    folderOverlay(folder, width: geometry.size.width, metrics: metrics)
                 }
             }
             .foregroundColor(.white)
@@ -143,16 +174,22 @@ struct LiveBoardHomeScreen: View {
                     beginSearch()
                 }
             })
-            .onChange(of: appKeys) { _ in reconcile() }
+            .task(id: appKeys) { reconcile() } // onChange would still see the previous list
             .onChange(of: layout) { savedLayout = $0.encoded; page = min(page, layout.pages.count + 1) }
             .onAppear {
-                layout = LiveBoardHomeLayout.decode(savedLayout)
+                if UIDevice.current.userInterfaceIdiom == .pad { LiveBoardHomeLayout.dockLimit = 10 }
+                loadRecents()
+                // Another copy of Strata starts from the arrangement they used to share.
+                layout = LiveBoardHomeLayout.decode(savedLayout.isEmpty ? LCUtils.appGroupUserDefault.string(forKey: "LiveBoardHomeLayout") ?? "" : savedLayout)
                 reconcile()
+                // Before 5.0 every visit to Strata 2 or 3 left empty pages behind.
+                let cleaned = LiveBoardHomeLayout.storageKey(scheme: LCUtils.appUrlScheme()) + ".cleaned"
+                if !appKeys.isEmpty, !LCUtils.appGroupUserDefault.bool(forKey: cleaned) { layout.removeEmptyPages(); LCUtils.appGroupUserDefault.set(true, forKey: cleaned) }
                 wallpaper = UIImage(contentsOfFile: wallpaperURL.path)
                 wallpapers.reload()
             }
         }
-        .onChange(of: scenePhase) { phase in if phase == .active { wallpapers.reload() } }
+        .onChange(of: scenePhase) { phase in if phase == .active { wallpapers.reload(); loadRecents() } }
         .background(LiveBoardOrientationLock(mask: .portrait))
         .onChange(of: categories) { _ in LiveBoardSharedCategories.importFromHome() }
         .onChange(of: homeCategories) { _ in LiveBoardSharedCategories.importFromHome() }
@@ -169,6 +206,7 @@ struct LiveBoardHomeScreen: View {
             }
             Button("Cancel", role: .cancel) { }
         }
+        .sheet(isPresented: $playtimePage) { NavigationView { StrataScreenTimeView(apps: apps).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { playtimePage = false } } } }.navigationViewStyle(.stack) }
         .sheet(isPresented: $storageSetup) {
             NavigationView { LCStorageManagementView().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { storageSetup = false } } } }
         }
@@ -206,6 +244,7 @@ struct LiveBoardHomeScreen: View {
                 widgetPhotoID = nil
             }
         }
+        .modifier(StrataUninstallPrompt(app: $uninstalling))
         .sheet(item: $appearanceApp) { app in LiveBoardAppAppearance(app: app.app) }
         .alert("Rename", isPresented: Binding(get: { renameKey != nil }, set: { if !$0 { renameKey = nil } })) {
             TextField("Name", text: $renameValue)
@@ -255,28 +294,30 @@ struct LiveBoardHomeScreen: View {
         }.ignoresSafeArea()
     }
 
-    private func homePage(_ index: Int, width: CGFloat, height: CGFloat) -> some View {
-        let cellWidth = (width - 28) / 4
+    private func loadRecents() { recents = LCUtils.appGroupUserDefault.stringArray(forKey: "StrataRecentApps") ?? [] }
+    private func homePage(_ index: Int, width: CGFloat, height: CGFloat, metrics: StrataHomeMetrics) -> some View {
+        let cellWidth = metrics.cellWidth, pitch = metrics.pitch, columns = metrics.columns
         let slots = layout.pages.indices.contains(index) ? layout.pages[index] : Array<String?>(repeating: nil, count: LiveBoardHomeLayout.capacity)
-        let pitch = min(editing ? 88 : 93, max(72, (height - (editing ? 69 : 39)) / 6))
+        let cells = StrataHomeMetrics.arrange(slots, layout: layout, columns: columns, rows: metrics.rows) ?? Array(0..<LiveBoardHomeLayout.capacity)
         return ZStack(alignment: .topLeading) {
-            ForEach(0..<LiveBoardHomeLayout.capacity, id: \.self) { slot in
+            ForEach((0..<LiveBoardHomeLayout.capacity).filter { cells[$0] >= 0 }, id: \.self) { slot in
+                let cell = cells[slot]
                 let key = slots[slot]
                 let widget = layout.widgets.first { $0.id == key }
                 ZStack(alignment: .top) {
                     if let widget {
-                        homeWidget(widget, cellWidth: cellWidth, pitch: pitch)
+                        homeWidget(widget, metrics: metrics)
                     } else if let key {
-                        homeItem(key, showLabel: !largeIcons)
+                        homeItem(key, showLabel: !largeIcons, size: metrics.icon)
                     } else {
-                        Color.clear.frame(width: largeIcons ? 76 : 64, height: largeIcons ? 76 : 80).contentShape(Rectangle()).onLongPressGesture(minimumDuration: 0.6) { editing = true }
+                        Color.clear.frame(width: metrics.icon, height: min(pitch, metrics.icon + (largeIcons ? 0 : 16))).contentShape(Rectangle()).onLongPressGesture(minimumDuration: 0.6) { editing = true }
                     }
                 }
                 .frame(width: widget == nil ? cellWidth : cellWidth * CGFloat(widget!.size.columns),
                        height: widget == nil ? pitch : pitch * CGFloat(widget!.size.rows), alignment: .top)
                 .contentShape(Rectangle())
                 .simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in if key == nil { editing = true } })
-                .offset(x: CGFloat(slot % 4) * cellWidth * (layoutDirection == .rightToLeft ? -1 : 1), y: CGFloat(slot / 4) * pitch)
+                .offset(x: CGFloat(cell % columns) * cellWidth * (layoutDirection == .rightToLeft ? -1 : 1), y: CGFloat(cell / columns) * pitch)
                 .zIndex(widget == nil ? 0 : 1)
                 .onDrop(of: [UTType.text], isTargeted: nil) { providers in
                     acceptDrop(providers) { source in
@@ -290,18 +331,47 @@ struct LiveBoardHomeScreen: View {
                 }
             }
         }
-        .frame(width: width - 28, height: pitch * 6, alignment: .topLeading)
+        .frame(width: cellWidth * CGFloat(columns), height: pitch * CGFloat(metrics.rows), alignment: .topLeading)
         .background(Color.clear.contentShape(Rectangle()).onLongPressGesture(minimumDuration: 0.6) { editing = true })
-        .padding(.horizontal, 14)
-        .padding(.top, editing ? 50 : 20)
+        .padding(.horizontal, metrics.margin)
+        .padding(.top, metrics.top(editing: editing))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
-    private func homeWidget(_ widget: LiveBoardHomeLayout.Widget, cellWidth: CGFloat, pitch: CGFloat) -> some View {
-        Button { configuringWidget = widget } label: {
-            LiveBoardHomeWidgetCard(widget: widget, photo: widgetPhotos.image(widget.photo))
-                .frame(width: cellWidth * CGFloat(widget.size.columns) - 14, height: min(pitch * CGFloat(widget.size.rows) - 16, cellWidth * 2 - 14))
-        }.buttonStyle(.plain)
+    private var widgetContext: StrataWidgetContext {
+        StrataWidgetContext(recent: recents.compactMap { appMap[$0] }, favorites: favoriteKeys.compactMap { appMap[$0] }, dark: darkIcons,
+                            strataSize: toolsStorage.breakdown?.totalSize, launch: { app in launch(app) })
+    }
+    /// Informative widgets open what they are about. Hold one to change it.
+    private func openWidget(_ widget: LiveBoardHomeLayout.Widget) {
+        guard !editing else { configuringWidget = widget; return }
+        switch widget.kind {
+        case .refresh, .status: refreshSetup = true
+        case .storage: storageSetup = true
+        case .memory: memorySetup = true
+        case .playtime, .streak: playtimePage = true
+        case .surprise:
+            let everything = apps.filter { !($0.appInfo is BuiltInSideStoreAppInfo) && !($0.appInfo is StrataPhoneAppInfo) && !($0.appInfo is StrataSettingsAppInfo) && !$0.uiIsLocked }
+            let sorted = (try? JSONDecoder().decode([String: String].self, from: Data(categories.utf8))) ?? [:]
+            let games = everything.filter { ["Games", "Ports"].contains(sorted[liveBoardAppKey($0)] ?? "") }
+            if let app = (games.isEmpty ? everything : games).randomElement() { launch(app) }
+        default: configuringWidget = widget
+        }
+    }
+    private func homeWidget(_ widget: LiveBoardHomeLayout.Widget, metrics: StrataHomeMetrics) -> some View {
+        let big = metrics.big ? metrics.widget(columns: widget.size.columns) : nil
+        let width = big?.width ?? metrics.cellWidth * CGFloat(widget.size.columns) - 14
+        let height = big?.height ?? min(metrics.pitch * CGFloat(widget.size.rows) - 16, metrics.cellWidth * 2 - 14)
+        // The contents are made for an iPhone's widget; on other sizes they are drawn like that and scaled as a whole.
+        let side = min(height, metrics.widget(columns: 2).width), factor = big == nil ? 1 : side / min(190, max(158, side))
+        let card = LiveBoardHomeWidgetCard(widget: widget, photo: widgetPhotos.image(widget.photo), context: widgetContext).frame(width: width / factor, height: height / factor)
+            .scaleEffect(factor).frame(width: width, height: height)
+        return Group {
+            // The apps inside have buttons of their own, which a button around them would swallow.
+            if widget.kind.hasButtons && !editing { card.contentShape(Rectangle()).onTapGesture { configuringWidget = widget } }
+            else { Button { openWidget(widget) } label: { card.allowsHitTesting(!widget.kind.hasButtons) }.buttonStyle(.plain) }
+        }
+            .task { if widget.kind == .storage, !secondaryInstance { await toolsStorage.refresh(apps: toolsSharedModel.apps, hiddenApps: toolsSharedModel.hiddenApps) } }
             .modifier(LiveBoardEditWobble(active: editing && !reduceMotion))
             .contextMenu {
                 Button("Edit Widget", systemImage: "slider.horizontal.3") { configuringWidget = widget }
@@ -332,12 +402,12 @@ struct LiveBoardHomeScreen: View {
             .onDrag { NSItemProvider(object: widget.id as NSString) }
     }
 
-    private func homeItem(_ key: String, showLabel: Bool) -> some View {
+    private func homeItem(_ key: String, showLabel: Bool, size: CGFloat? = nil) -> some View {
         Group {
             if let folder = layout.folders.first(where: { $0.id == key }) {
-                folderIcon(folder, showLabel: showLabel)
+                folderIcon(folder, showLabel: showLabel, size: size ?? (largeIcons ? 76 : 64))
             } else if let app = appMap[key] {
-                LiveBoardHomeIcon(app: app, title: title(key), size: largeIcons ? 76 : 64,
+                LiveBoardHomeIcon(app: app, title: title(key), size: size ?? (largeIcons ? 76 : 64),
                                   showLabel: showLabel, dark: darkIcons, editing: editing,
                                   reduceMotion: reduceMotion, action: {
                     if editing { return }
@@ -393,7 +463,7 @@ struct LiveBoardHomeScreen: View {
         }
         if layout.dock.contains(key) {
             Button("Remove from Dock", systemImage: "rectangle.bottomthird.inset.filled") { layout.place(key, on: max(0, page - 1)); reconcile() }
-        } else if layout.dock.count < 4 {
+        } else if layout.dock.count < LiveBoardHomeLayout.dockLimit {
             Button("Add to Dock", systemImage: "rectangle.bottomthird.inset.filled") { layout.putInDock(key); reconcile() }
         }
         Menu("Move to Page", systemImage: "rectangle.on.rectangle") {
@@ -419,6 +489,9 @@ struct LiveBoardHomeScreen: View {
         }
         Button("App Settings", systemImage: "gearshape") { searching = false; manage(app) }
         Button("Remove from Home Screen", systemImage: "minus.circle", role: .destructive) { layout.hide(key); reconcile() }
+        if StrataUninstall.allowed(app) {
+            Button("Uninstall", systemImage: "trash", role: .destructive) { uninstalling = app }
+        }
     }
 
     private func dock(width: CGFloat) -> some View {
@@ -433,15 +506,47 @@ struct LiveBoardHomeScreen: View {
         .frame(maxWidth: .infinity)
         .liveBoardGlass(radius: 34, interactive: false)
         .onDrop(of: [UTType.text], isTargeted: nil) { providers in
-            guard layout.dock.count < 4 else { return false }
+            guard layout.dock.count < LiveBoardHomeLayout.dockLimit else { return false }
             return acceptDrop(providers) { key in layout.putInDock(key); reconcile() }
         }
         .accessibilityIdentifier("home.dock")
     }
 
-    private func pagerPages(width: CGFloat, height: CGFloat) -> [AnyView] {
+    /// Like the Dock on iPad: as wide as its icons, with recent apps and the App Library at the end.
+    private func floatingDock(_ metrics: StrataHomeMetrics, width: CGFloat) -> some View {
+        let spacing: CGFloat = metrics.low ? 12 : 18
+        let room = max(1, Int((width - 80) / (metrics.dockIcon + spacing)) - 1)
+        let shown = Array(layout.dock.prefix(room))
+        let recent = Array(recents.filter { appMap[$0] != nil && !layout.dock.contains($0) }.prefix(max(0, min(3, room - shown.count))))
+        return HStack(spacing: spacing) {
+            ForEach(shown, id: \.self) { key in homeItem(key, showLabel: false, size: metrics.dockIcon) }
+            if !recent.isEmpty {
+                if !shown.isEmpty { Rectangle().fill(.white.opacity(0.3)).frame(width: 1, height: metrics.dockIcon * 0.7) }
+                ForEach(recent, id: \.self) { key in
+                    if let app = appMap[key] {
+                        Button { if !editing { launch(app) } } label: {
+                            LiveBoardIconImage(app: app, dark: darkIcons).frame(width: metrics.dockIcon, height: metrics.dockIcon).clipShape(RoundedRectangle(cornerRadius: metrics.dockIcon * 0.23, style: .continuous))
+                        }.buttonStyle(.plain).accessibilityLabel(title(key) + ", recent").contextMenu { appMenu(key, app: app) }
+                    }
+                }
+            }
+            Button { page = layout.pages.count + 1 } label: {
+                Image(systemName: "square.grid.2x2.fill").font(.system(size: metrics.dockIcon * 0.42)).frame(width: metrics.dockIcon, height: metrics.dockIcon)
+                    .background(.white.opacity(0.16), in: RoundedRectangle(cornerRadius: metrics.dockIcon * 0.23, style: .continuous))
+            }.buttonStyle(.plain).accessibilityLabel("App Library").accessibilityIdentifier("home.dock.library")
+        }
+        .padding(metrics.low ? 8 : 13)
+        .liveBoardGlass(radius: (metrics.dockIcon + (metrics.low ? 16 : 26)) * 0.36, interactive: false)
+        .onDrop(of: [UTType.text], isTargeted: nil) { providers in
+            guard layout.dock.count < LiveBoardHomeLayout.dockLimit else { return false }
+            return acceptDrop(providers) { key in layout.putInDock(key); reconcile() }
+        }
+        .accessibilityIdentifier("home.dock")
+    }
+
+    private func pagerPages(width: CGFloat, height: CGFloat, metrics: StrataHomeMetrics) -> [AnyView] {
         [AnyView(controls)] + layout.pages.indices.map { index in
-            AnyView(homePage(index, width: width, height: max(400, height - 126)))
+            AnyView(homePage(index, width: width, height: height, metrics: metrics))
         } + [AnyView(appLibrary)]
     }
     private var pageControl: some View {
@@ -482,8 +587,7 @@ struct LiveBoardHomeScreen: View {
 
     private func showHomeFolder(_ id: String) { folderPage = 0; withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86)) { openFolder = id } }
     private func closeHomeFolder() { withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86)) { openFolder = nil } }
-    private func folderIcon(_ folder: LiveBoardHomeLayout.Folder, showLabel: Bool) -> some View {
-        let size: CGFloat = largeIcons ? 76 : 64
+    private func folderIcon(_ folder: LiveBoardHomeLayout.Folder, showLabel: Bool, size: CGFloat) -> some View {
         return Button {
             showHomeFolder(folder.id)
         } label: {
@@ -514,7 +618,7 @@ struct LiveBoardHomeScreen: View {
         .accessibilityLabel("\(folder.name), folder, \(folder.apps.count) apps")
     }
 
-    private func folderOverlay(_ folder: LiveBoardHomeLayout.Folder, width: CGFloat) -> some View {
+    private func folderOverlay(_ folder: LiveBoardHomeLayout.Folder, width: CGFloat, metrics: StrataHomeMetrics) -> some View {
         ZStack {
             Color.black.opacity(0.12).ignoresSafeArea().contentShape(Rectangle()).onTapGesture { closeHomeFolder() }
                 .onDrop(of: [UTType.text], isTargeted: nil) { providers in
@@ -546,7 +650,7 @@ struct LiveBoardHomeScreen: View {
                 .frame(width: min(width - 56, 340), height: 340)
                 .liveBoardGlass(radius: 38, interactive: false)
                 Button("Close") { closeHomeFolder() }.font(.subheadline).accessibilityIdentifier("home.folder.close")
-            }.offset(y: -25)
+            }.scaleEffect(metrics.low ? 0.8 : 1).offset(y: metrics.big ? 0 : -25)
         }
         .accessibilityAddTraits(.isModal)
         .transition(reduceMotion ? .opacity : .scale(scale: 0.95).combined(with: .opacity))
@@ -556,7 +660,7 @@ struct LiveBoardHomeScreen: View {
         StrataToolsPage(tools: [
             .init(id: "runtimes", title: "Runtime Manager", detail: "Guests · Files · Backups · Signing", symbol: "shippingbox.fill", action: { runtimeSetup = true }),
             .init(id: "interface", title: "Interface", detail: "iOS Home Screen", symbol: "square.grid.3x3.fill", action: openInterface),
-            .init(id: "refresh", title: "Automatic refresh", detail: toolsRefresh.enabled ? "Every \(toolsRefresh.days) days · SideStore" : "Schedule & refresh apps", symbol: "arrow.triangle.2.circlepath", action: { refreshSetup = true }),
+            .init(id: "refresh", title: "Automatic refresh", detail: toolsRefresh.enabled ? "Every \(toolsRefresh.days) days" : "Schedule & refresh apps", symbol: "arrow.triangle.2.circlepath", action: { refreshSetup = true }),
             .init(id: "framegen", title: "Frame Generation", detail: "2× Metal · experimental", symbol: "square.3.layers.3d", action: { frameGenApp = nil; frameGenSetup = true }),
             .init(id: "sources", title: "lc.tabView.sources".loc, detail: secondaryInstance ? "Manage in primary instance" : "Discover & install", symbol: "books.vertical", disabled: secondaryInstance, action: { openTab(.sources) }),
             .init(id: "tweaks", title: "lc.tabView.tweaks".loc, detail: secondaryInstance ? "Manage in primary instance" : "App extensions", symbol: "wrench.and.screwdriver", disabled: secondaryInstance, action: { openTab(.tweaks) }),
@@ -647,7 +751,7 @@ struct LiveBoardHomeScreen: View {
                     .liveBoardGlass(radius: 30, interactive: false)
                 }
                 Spacer(minLength: 0)
-            }.padding(.horizontal, 12).padding(.top, 8)
+            }.frame(maxWidth: 640).padding(.horizontal, 12).padding(.top, 8)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear { DispatchQueue.main.async { searchFocused = true } }
@@ -802,14 +906,17 @@ struct LiveBoardHomeScreen: View {
     }
     private var appLibrary: some View {
         GeometryReader { geometry in
-            let side = max(120, (geometry.size.width - 48 - 18) / 2)
+            let big = StrataHomeMetrics.isBig(geometry.size)
+            let spacing: CGFloat = big ? max(18, min(56, geometry.size.width * 0.04)) : 18
+            let columns = big ? min(4, max(3, Int((geometry.size.width - 60) / (140 + spacing)))) : 2
+            let side = big ? min(172, (geometry.size.width - 60 - spacing * CGFloat(columns - 1)) / CGFloat(columns)) : max(120, (geometry.size.width - 48 - 18) / 2)
             VStack(spacing: 16) {
                 Button { beginSearch() } label: {
                     Label("App Library", systemImage: "magnifyingglass").font(.system(size: 20))
                         .frame(maxWidth: .infinity).frame(height: 50).liveBoardGlass(radius: 25)
-                }.buttonStyle(.plain).padding(.horizontal, 20)
+                }.buttonStyle(.plain).frame(maxWidth: big ? 480 : .infinity).padding(.horizontal, 20)
                 ScrollView(.vertical, showsIndicators: false) {
-                    LazyVGrid(columns: [GridItem(.fixed(side), spacing: 18), GridItem(.fixed(side))], alignment: .center, spacing: 20) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(side), spacing: spacing), count: columns), alignment: .center, spacing: 20) {
                         ForEach(libraryGroups, id: \.0) { name, members in
                             libraryCategory(name, members: members, side: side)
                         }
@@ -865,6 +972,7 @@ struct LiveBoardHomeScreen: View {
         GeometryReader { geometry in
             let members = libraryGroups.first(where: { $0.0 == name })?.1 ?? []
             let icon = min(78, (geometry.size.width - 40 - 48) / 4)
+            let content = min(geometry.size.width, 600)
             let rows = CGFloat((members.count + 3) / 4)
             let height = rows * (icon + 18) + 60
             let top = max(70, (geometry.size.height - height) / 2 - 12)
@@ -886,8 +994,8 @@ struct LiveBoardHomeScreen: View {
                             }
                         }
                         Color.clear.frame(height: max(90, geometry.size.height - top - height)).contentShape(Rectangle()).onTapGesture { dismissCategory() }
-                    }.padding(.horizontal, 20)
-                        .frame(minHeight: geometry.size.height, alignment: .top)
+                    }.padding(.horizontal, 20).frame(width: content)
+                        .frame(maxWidth: .infinity, minHeight: geometry.size.height, alignment: .top)
                 }
             }
             .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { value in
@@ -991,10 +1099,10 @@ struct LiveBoardHomeScreen: View {
                             } else { addHomeWidget(kind) }
                             addingWidget = false
                         } label: {
-                            Label(kind.title, systemImage: kind.symbol).font(.headline).padding(.vertical, 12)
+                            Label { VStack(alignment: .leading, spacing: 2) { Text(kind.title).font(.headline); Text(kind.note).font(.caption).foregroundStyle(.secondary) } } icon: { Image(systemName: kind.symbol) }.padding(.vertical, 6)
                         }.accessibilityIdentifier("home.addWidget.\(kind.rawValue)")
                     }
-                } footer: { Text("Photo widgets keep a copy inside Strata. Clock, Calendar and Batteries show information from this device.") }
+                } footer: { Text("Tap a widget to open what it shows, or hold it to change its size, background or page. Photo widgets keep a copy inside Strata.") }
             }
             .navigationTitle("Add Widget").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { addingWidget = false } } }

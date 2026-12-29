@@ -43,7 +43,7 @@ bool sideStoreExist = false;
     return lcUserDefaults;
 }
 + (instancetype)lcSharedDefaults {
-    if(!lcUserDefaults) {
+    if(!lcSharedDefaults) {
         lcSharedDefaults = [[NSUserDefaults alloc] initWithSuiteName: [LCSharedUtils appGroupID]];
     }
     return lcSharedDefaults;
@@ -252,11 +252,10 @@ static void *getAppEntryPoint(void *handle) {
     return (void *)header + entryoff;
 }
 
-NSString *LCPrepareGuestExtension(NSDictionary *request) {
-    // Unlike an app launch, this process already has a live system extension
-    // context. Only prepare the guest environment and load its request handler.
+NSString *LCRunGuestExtension(NSDictionary *request, int argc, char *argv[], char *envp[], char *apple[]) {
     lcMainBundle = NSBundle.mainBundle;
     lcUserDefaults = NSUserDefaults.standardUserDefaults;
+    [LCSharedUtils certificatePassword];
     isLiveProcess = true;
     lcAppUrlScheme = @"liveprocess";
     lcSharedDefaults = [[NSUserDefaults alloc] initWithSuiteName:LCSharedUtils.appGroupID];
@@ -276,7 +275,6 @@ NSString *LCPrepareGuestExtension(NSDictionary *request) {
         [accessedURLs addObject:url];
     }
     NSString *bundlePath = request[@"bundlePath"];
-    NSString *appPath = request[@"appBundlePath"];
     NSString *homePath = request[@"containerPath"];
     NSString *lcHomePath = request[@"lcHomePath"];
 
@@ -298,8 +296,16 @@ NSString *LCPrepareGuestExtension(NSDictionary *request) {
     NUDGuestHooksInit();
     NSFMGuestExtensionHooksInit(request[@"parentContainerPath"]);
     NSURLSCGuestHooksInit();
+    GuestExtensionHooksInit();
 
-    if (checkJITEnabled()) init_bypassDyldLibValidation();
+    if (!LCSharedUtils.certificatePassword && !isSideStore) {
+#if !TARGET_OS_SIMULATOR
+        if(@available(iOS 26.0 ,*))  {
+            return @"JITLess mode is required since iOS 26. Strata needs its signing certificate first. \nOpen Strata's Settings -> Apple Account & Signing and sign in";
+        }
+#endif
+        if (checkJITEnabled()) init_bypassDyldLibValidation();
+    }
     DyldHooksInit(false, true, 0);
     appMainImageIndex = _dyld_image_count();
     __block void *handle = NULL;
@@ -308,7 +314,7 @@ NSString *LCPrepareGuestExtension(NSDictionary *request) {
     };
     NSDictionary *patchInfo = [NSDictionary dictionaryWithContentsOfFile:[bundlePath stringByAppendingPathComponent:@"LCAppExtension.plist"]];
     if (@available(iOS 27.0, *)) {
-        if ([patchInfo[@"segCountMismatch"] boolValue]) bypass_seg_count_check(load);
+        if ([patchInfo[@"segCountMismatch"] boolValue]) bypass_linkedit_checks(load);
         else load();
     } else {
         load();
@@ -318,6 +324,13 @@ NSString *LCPrepareGuestExtension(NSDictionary *request) {
         return error ? @(error) : @"Unable to load the guest extension";
     }
     appExecutableHandle = handle;
+    
+    appMain = getAppEntryPoint(handle);
+    if (!appMain) {
+        return @"Could not find the main entry point";
+    }
+    appMain(argc, argv, envp);
+    
     return nil;
 }
 
@@ -329,7 +342,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     if (!LCSharedUtils.certificatePassword && !isSideStore) {
 #if !TARGET_OS_SIMULATOR
         if(@available(iOS 26.0 ,*))  {
-            return @"JITLess mode is required since iOS 26. Please set it up in settings. \nPlease go to LiveContainer settings -> tap \"Import Certificate from SideStore\" / \"Import Certificate\"";
+            return @"JITLess mode is required since iOS 26. Strata needs its signing certificate first. \nOpen Strata's Settings -> Apple Account & Signing and sign in";
         }
 #endif
         // First of all, let's check if we have JIT
@@ -484,11 +497,9 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
                     // we will be killed by watchdog before timedout, so we set this error beforehand.
                     [lcUserDefaults setObject:@"Bookmark resolution timed out. Is the data storage offline?" forKey:@"error"];
                     NSError* err = nil;
-                    BOOL isStale = false;
-                    bookmarkURL = [NSURL URLByResolvingBookmarkData:bookmarkData options:0 relativeToURL:nil bookmarkDataIsStale:&isStale error:&err];
-                    bool access = [bookmarkURL startAccessingSecurityScopedResource];
-                    if(!bookmarkURL || !access) {
-                        return [@"Bookmark resolution failed or unable to access the container. You might need to readd the data storage. %@" stringByAppendingString:err.localizedDescription];
+                    bookmarkURL = [LCSharedUtils strataContainerURLForBookmark:bookmarkData documents:docPath error:&err];
+                    if(!bookmarkURL) {
+                        return [@"Strata can't open this app's external data folder. Check that the drive is connected, or add the folder again in App Settings. " stringByAppendingString:err.localizedDescription ?: @""];
                     }
                     [lcUserDefaults removeObjectForKey:@"error"];
                 }
@@ -591,7 +602,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     
     // hook NSUserDefault before running libraries' initializers
     NUDGuestHooksInit();
-    if (!isLiveProcess && [guestAppInfo[@"helperProcessesSupport"] boolValue]) {
+    if ([guestAppInfo[@"helperProcessesSupport"] boolValue]) {
         NSExtensionGuestHooksInit(appBundle.bundleURL, [NSURL fileURLWithPath:newHomePath isDirectory:YES]);
     }
     if(!isSideStore) {
@@ -660,7 +671,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     BOOL is27up = false;
     if(@available(iOS 27, *)) { is27up = true; }
     if(is27up && [guestAppInfo[@"segCountMismatch"] boolValue]) {
-        bypass_seg_count_check(dlopenBlock);
+        bypass_linkedit_checks(dlopenBlock);
     } else {
         dlopenBlock();
     }
@@ -693,7 +704,8 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
         dlopen([lcMainBundle.bundlePath stringByAppendingPathComponent:@"Frameworks/TweakLoader.dylib"].UTF8String, RTLD_LAZY|RTLD_GLOBAL);
     }
     
-    if(sideStoreExist) {
+    // Strata's Shortcuts actions are in this framework, so it loads with or without a bundled SideStore.
+    {
         if (!isLiveProcess && (isSideStore || ![guestAppInfo[@"dontInjectTweakLoader"] boolValue])) {
             dlopen([lcMainBundle.bundlePath stringByAppendingPathComponent:@"Frameworks/SideStoreSupport.framework/SideStoreSupport"].UTF8String, RTLD_LAZY);
         } else if (isLiveProcess && isSideStore) {
@@ -783,8 +795,14 @@ static NSData *StrataSilentWAV(void) {
     return data;
 }
 static void StrataKeepAliveStart(void) {
-    if (strataKeepAlivePlayer || ![lcSharedDefaults boolForKey:@"StrataKeepGuestAlive"]) return;
+    id enabled = [lcSharedDefaults objectForKey:@"StrataKeepGuestAlive"];   // on by default (5.0)
+    if (strataKeepAlivePlayer || (enabled && ![enabled boolValue])) return;
     AVAudioSession *session = AVAudioSession.sharedInstance;
+    // A media app that owns a real (non-mixable) playback session already stays alive in the background, and iOS
+    // gives the Lock Screen / Dynamic Island Now Playing controls only to non-mixable sessions. Replacing its
+    // session with a mixable one made those controls vanish as soon as the app left the screen, so leave it alone.
+    BOOL mixable = (session.categoryOptions & AVAudioSessionCategoryOptionMixWithOthers) != 0;
+    if (!mixable && ([session.category isEqualToString:AVAudioSessionCategoryPlayback] || [session.category isEqualToString:AVAudioSessionCategoryPlayAndRecord])) return;
     strataSavedCategory = session.category; strataSavedMode = session.mode; strataSavedOptions = session.categoryOptions;
     NSError *error = nil;
     if (![session setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeDefault options:AVAudioSessionCategoryOptionMixWithOthers error:&error] || ![session setActive:YES error:&error]) {
@@ -886,6 +904,8 @@ int LiveContainerMain(int argc, char *argv[]) {
             isSideStore = true;
         } else {
             [lcUserDefaults setBool:NO forKey:@"LCOpenSideStore"];
+            // An old link or shortcut to the SideStore that used to be in Strata: open Home instead.
+            if ([selectedApp isEqualToString:@"builtinSideStore"]) { selectedApp = nil; selectedContainer = nil; }
         }
     }
     
@@ -1049,9 +1069,8 @@ int LiveContainerMain(int argc, char *argv[]) {
     void *LiveContainerSwiftUIHandle = dlopen("@executable_path/Frameworks/LiveContainerSwiftUI.framework/LiveContainerSwiftUI", RTLD_LAZY);
     NSCAssert(LiveContainerSwiftUIHandle, @"%s", dlerror());
     
-    if(sideStoreExist) {
-        void* sideStoreHandle = dlopen("@executable_path/Frameworks/SideStoreSupport.framework/SideStoreSupport", RTLD_LAZY);
-    }
+    // Strata's Shortcuts actions.
+    if (!dlopen("@executable_path/Frameworks/SideStoreSupport.framework/SideStoreSupport", RTLD_LAZY)) NSLog(@"[Strata] Shortcuts actions unavailable: %s", dlerror());
 
     if ([lcUserDefaults boolForKey:@"LCLoadTweaksToSelf"]) {
         NSString *tweakFolder = nil;
@@ -1074,10 +1093,3 @@ int LiveContainerMain(int argc, char *argv[]) {
     return LiveContainerSwiftUIMain();
 
 }
-
-#ifdef DEBUG
-int callAppMain(int argc, char *argv[], char *envp[]) {
-    assert(appMain != NULL);
-    __attribute__((musttail)) return appMain(argc, argv, envp);
-}
-#endif

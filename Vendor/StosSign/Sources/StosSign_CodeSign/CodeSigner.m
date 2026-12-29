@@ -159,11 +159,8 @@ static void AddCertToAppKeychainIfNeeded(SecCertificateRef cert) {
 	}
 }
 
-int codesignAllNested(NSString *bundlePath,
-					  const char *p12Path,
-					  const char *p12Password,
-					  const char *mobileProvisionPath,
-                      NSDictionary *entitlements) {
+// Strata: every signature should carry Apple's intermediate certificate, whichever function signs.
+static void AddAppleChainOnce(void) {
 	static dispatch_once_t onceToken;
 	dispatch_once(&onceToken, ^{
 		SecCertificateRef rootCert = CreateCertFromPEM(kRootCA_PEM);
@@ -175,6 +172,14 @@ int codesignAllNested(NSString *bundlePath,
 		if (rootCert) CFRelease(rootCert);
 		if (intermediateCert) CFRelease(intermediateCert);
 	});
+}
+
+int codesignAllNested(NSString *bundlePath,
+					  const char *p12Path,
+					  const char *p12Password,
+					  const char *mobileProvisionPath,
+                      NSDictionary *entitlements) {
+	AddAppleChainOnce();
 
 	
 	NSFileManager *fm = [NSFileManager defaultManager];
@@ -230,6 +235,7 @@ int codesign_sign_with_p12_and_mobileprovision(
 	const char * _Nullable mobileProvisionPath,
     NSDictionary *entitlements) {
     
+	AddAppleChainOnce();
 	OSStatus (*__SecCodeSignerCreate)(CFDictionaryRef, SecCSFlags, SecCodeSignerRef *) =
 		dlsym(RTLD_DEFAULT, "SecCodeSignerCreate");
 	OSStatus (*__SecCodeSignerAddSignatureWithErrors)(SecCodeSignerRef, SecStaticCodeRef, SecCSFlags, CFErrorRef *) =

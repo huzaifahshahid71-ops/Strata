@@ -4,10 +4,87 @@
 #import "../LiveContainer/utils.h"
 #import <LocalAuthentication/LocalAuthentication.h>
 #import "Localization.h"
+#import "StrataGuestDisplay.h"
+#import "../LiveContainerSwiftUI/Utilities/StrataPhoneCover.h"
 
 UIInterfaceOrientation LCOrientationLock = UIInterfaceOrientationUnknown;
 NSMutableArray<NSString*>* LCSupportedUrlSchemes = nil;
 BOOL launchURLProcessed = NO;
+
+#pragma mark External display
+
+// Opened while Strata fills an external display: games that ask for the size of the screen instead of their window
+// get the size of their window, which has the display's shape. Beside Strata (LiveProcess) that is the scene Strata
+// gives them; in Strata's own process StrataGuestDisplay sizes the window. The scale goes with it: size × scale are the
+// display's own pixels, as on an iPad's screen.
+static CGSize StrataGuestScreen, StrataToldScreen;
+static CGFloat StrataToldScale;
+static CGRect StrataGuestScreenBounds(CGRect original) {
+    if (!NSUserDefaults.isLiveProcess) { CGSize size = StrataGuestDisplaySize(); return size.width > 1 ? (CGRect){CGPointZero, size} : original; }
+    static BOOL reading = NO;
+    if (NSThread.isMainThread && !reading) {
+        reading = YES;
+        for (UIWindowScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if (![scene isKindOfClass:UIWindowScene.class] || ![scene.session.role isEqualToString:UIWindowSceneSessionRoleApplication]) continue;
+            CGSize size = scene.coordinateSpace.bounds.size;
+            if (size.width > 1 && size.height > 1) { StrataGuestScreen = size; break; }
+        }
+        reading = NO;
+    }
+    return StrataGuestScreen.width > 1 ? (CGRect){CGPointZero, StrataGuestScreen} : original;
+}
+static CGFloat StrataGuestScreenScale(CGFloat original) {
+    if (!NSUserDefaults.isLiveProcess) { CGFloat scale = StrataGuestDisplayScale(); return scale > 0 ? scale : original; }
+    // Only while the app has the display's shape: afterwards the iPhone's own scale counts again.
+    CGSize now = StrataGuestScreen;
+    return StrataToldScale > 0 && fabs(MAX(now.width, now.height) - StrataToldScreen.width) < 2 && fabs(MIN(now.width, now.height) - StrataToldScreen.height) < 2 ? StrataToldScale : original;
+}
+@interface UIScreen(StrataExternalDisplay)
+- (CGFloat)_scale;
+- (CGFloat)_nativeScale;
+@end
+@implementation UIScreen(StrataExternalDisplay)
+- (CGRect)strata_bounds {
+    CGRect original = [self strata_bounds];
+    return self == UIScreen.mainScreen ? StrataGuestScreenBounds(original) : original;
+}
+- (CGFloat)strata_scale { CGFloat original = [self strata_scale]; return self == UIScreen.mainScreen ? StrataGuestScreenScale(original) : original; }
+- (CGFloat)strata_nativeScale { CGFloat original = [self strata_nativeScale]; return self == UIScreen.mainScreen ? StrataGuestScreenScale(original) : original; }
+- (CGFloat)strata__scale { CGFloat original = [self strata__scale]; return self == UIScreen.mainScreen ? StrataGuestScreenScale(original) : original; }
+- (CGFloat)strata__nativeScale { CGFloat original = [self strata__nativeScale]; return self == UIScreen.mainScreen ? StrataGuestScreenScale(original) : original; }
+- (CGRect)strata_nativeBounds {
+    CGRect original = [self strata_nativeBounds];
+    if (self != UIScreen.mainScreen) return original;
+    // Always reported for portrait, in pixels.
+    CGSize size = StrataGuestScreenBounds(CGRectZero).size; CGFloat scale = self.nativeScale;
+    return size.width > 1 ? CGRectMake(0, 0, MIN(size.width, size.height) * scale, MAX(size.width, size.height) * scale) : original;
+}
+@end
+static void StrataHookScreen(void) {
+    swizzle(UIScreen.class, @selector(bounds), @selector(strata_bounds));
+    swizzle(UIScreen.class, @selector(nativeBounds), @selector(strata_nativeBounds));
+    swizzle(UIScreen.class, @selector(scale), @selector(strata_scale));
+    swizzle(UIScreen.class, @selector(nativeScale), @selector(strata_nativeScale));
+    if ([UIScreen instancesRespondToSelector:@selector(_scale)]) swizzle(UIScreen.class, @selector(_scale), @selector(strata__scale));
+    if ([UIScreen instancesRespondToSelector:@selector(_nativeScale)]) swizzle(UIScreen.class, @selector(_nativeScale), @selector(strata__nativeScale));
+    // From the first picture on.
+    [NSNotificationCenter.defaultCenter addObserverForName:UIWindowDidBecomeVisibleNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+        UIWindow *window = note.object;
+        if ([window isKindOfClass:UIWindow.class] && window.screen == UIScreen.mainScreen) StrataDrawWindow(window, StrataGuestScreenScale(0));
+    }];
+}
+static void StrataInstallGuestScreen(void) {
+    if (!NSUserDefaults.isLiveProcess) {
+        if (StrataGuestDisplayInstall()) StrataHookScreen();
+        return;
+    }
+    [StrataTouchObserver observeAllWindows];   // Strata can't see touches in this process, and turns the iPhone's screen off when there are none
+    NSArray *size = [NSUserDefaults.lcSharedDefaults arrayForKey:@"StrataGuestScreen"];
+    if (size.count != 3 || [size[0] doubleValue] < 200 || [size[1] doubleValue] < 200) return;
+    StrataGuestScreen = StrataToldScreen = CGSizeMake([size[0] doubleValue], [size[1] doubleValue]);
+    StrataToldScale = [size[2] doubleValue];
+    StrataHookScreen();
+}
 
 __attribute__((constructor))
 static void UIKitGuestHooksInit() {
@@ -19,6 +96,7 @@ static void UIKitGuestHooksInit() {
     swizzle(UIApplication.class, @selector(setDelegate:), @selector(hook_setDelegate:));
     swizzle(UIScene.class, @selector(scene:didReceiveActions:fromTransitionContext:), @selector(hook_scene:didReceiveActions:fromTransitionContext:));
     swizzle(UIScene.class, @selector(openURL:options:completionHandler:), @selector(hook_openURL:options:completionHandler:));
+    StrataInstallGuestScreen();
     NSInteger LCOrientationLockDirection = [NSUserDefaults.guestAppInfo[@"LCOrientationLock"] integerValue];
     if(LCOrientationLockDirection != 0 && [UIDevice.currentDevice userInterfaceIdiom] == UIUserInterfaceIdiomPhone) {
         switch (LCOrientationLockDirection) {
@@ -130,7 +208,7 @@ void LCShowSwitchAppConfirmation(NSURL *url, NSString* bundleId, bool isSharedAp
     [alert addAction:cancelAction];
     window.rootViewController = [UIViewController new];
     window.windowLevel = UIApplication.sharedApplication.windows.lastObject.windowLevel + 1;
-    window.windowScene = (id)UIApplication.sharedApplication.connectedScenes.anyObject;
+    window.windowScene = StrataGuestMainScene();
     [window makeKeyAndVisible];
     [window.rootViewController presentViewController:alert animated:YES completion:nil];
     objc_setAssociatedObject(alert, @"window", window, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -145,7 +223,7 @@ void LCShowAlert(NSString* message) {
     [alert addAction:okAction];
     window.rootViewController = [UIViewController new];
     window.windowLevel = UIApplication.sharedApplication.windows.lastObject.windowLevel + 1;
-    window.windowScene = (id)UIApplication.sharedApplication.connectedScenes.anyObject;
+    window.windowScene = StrataGuestMainScene();
     [window makeKeyAndVisible];
     [window.rootViewController presentViewController:alert animated:YES completion:nil];
     objc_setAssociatedObject(alert, @"window", window, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -233,7 +311,7 @@ void LCOpenWebPage(NSString* webPageUrlString, NSString* originalUrl) {
     [alert addAction:cancelAction];
     window.rootViewController = [UIViewController new];
     window.windowLevel = UIApplication.sharedApplication.windows.lastObject.windowLevel + 1;
-    window.windowScene = (id)UIApplication.sharedApplication.connectedScenes.anyObject;
+    window.windowScene = StrataGuestMainScene();
     [window makeKeyAndVisible];
     [window.rootViewController presentViewController:alert animated:YES completion:nil];
     objc_setAssociatedObject(alert, @"window", window, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -263,7 +341,7 @@ void LCOpenSideStoreURL(NSURL* sidestoreUrl) {
     [alert addAction:cancelAction];
     window.rootViewController = [UIViewController new];
     window.windowLevel = UIApplication.sharedApplication.windows.lastObject.windowLevel + 1;
-    window.windowScene = (id)UIApplication.sharedApplication.connectedScenes.anyObject;
+    window.windowScene = StrataGuestMainScene();
     [window makeKeyAndVisible];
     [window.rootViewController presentViewController:alert animated:YES completion:nil];
     objc_setAssociatedObject(alert, @"window", window, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -653,7 +731,7 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
 }
 
 - (CGRect)hook_statusBarFrame {
-    UIStatusBarManager* manager = [(UIWindowScene*)(UIApplication.sharedApplication.connectedScenes.anyObject) statusBarManager];
+    UIStatusBarManager* manager = [StrataGuestMainScene() statusBarManager];
     if(manager) {
         return manager.statusBarFrame;
     } else {

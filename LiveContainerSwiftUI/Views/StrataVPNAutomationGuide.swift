@@ -1,49 +1,83 @@
 import SwiftUI
 
+/// Adds the Shortcut that refreshes Strata on its own: it connects LocalDevVPN, and on mobile data turns that off for
+/// the few seconds iOS needs.
 struct StrataVPNAutomationGuide: View {
     let confirm: () -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var tested = false
     var body: some View {
         NavigationView {
             Form {
-                Section("One-time setup") {
-                    Text("Install LocalDevVPN and connect it once to add its VPN configuration. Keep its working addresses unchanged.")
-                    Text("Add your Set VPN shortcut, optionally create the automation below. It uses the native Set VPN action and the existing Refresh All Apps action. Review the selected VPN and app before first use.")
+                Section {
                     if #available(iOS 16, *), let url = premadeURL {
-                        ShareLink(item: url) { Label("Add premade Shortcut", systemImage: "plus.app") }
-                        Text("Choose Shortcuts from the share sheet, then Add Shortcut. A daily Personal Automation is optional. If an action is unavailable, use the manual recipe below.").font(.caption).foregroundStyle(.secondary)
+                        ShareLink(item: url) { Label("Add “\(StrataAutoRefresh.shortcutName)”", systemImage: "plus.app") }.accessibilityIdentifier("vpn.setup.premade")
+                        Text("Choose Shortcuts in the share sheet, then Add Shortcut.").font(.footnote).foregroundStyle(.secondary)
+                    } else {
+                        Text("In the Shortcuts app, tap + and add these actions in this order. Then name it exactly “\(StrataAutoRefresh.shortcutName)”.").font(.subheadline)
+                        ForEach(Array(recipe.enumerated()), id: \.offset) { index, step in
+                            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                Text("\(index + 1)").font(.footnote.monospacedDigit()).foregroundStyle(.secondary).frame(width: 20, alignment: .trailing)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(step.action).font(.subheadline)
+                                    if let note = step.note { Text(note).font(.caption).foregroundStyle(.secondary) }
+                                }
+                            }.padding(.leading, CGFloat(step.level) * 16)
+                        }
+                        Button { UIPasteboard.general.string = StrataAutoRefresh.shortcutName } label: { Label("Copy the name", systemImage: "doc.on.doc") }
                     }
-                    Link("Open Shortcuts", destination: URL(string: "shortcuts://")!)
+                } header: { Text("1. Add the Shortcut") }
+                Section {
+                    Button { run() } label: { Label("Run it now", systemImage: "play.circle") }.accessibilityIdentifier("vpn.setup.run")
+                    Text("Allow everything it asks for, with Always Allow where offered. The automation can't ask while the iPhone is locked. Then do it once more with Wi-Fi off, so that it can also ask to change mobile data.").font(.footnote).foregroundStyle(.secondary)
+                } header: { Text("2. Run it once") }
+                Section {
+                    Link(destination: URL(string: "shortcuts://create-automation")!) { Label("Open Shortcuts", systemImage: "arrow.up.forward.app") }
+                    Text("Automation tab › + › Time of Day. Pick a time when you don't use the iPhone, such as 4:00, then Daily and Run Immediately. Choose “\(StrataAutoRefresh.shortcutName)”.").font(.footnote).foregroundStyle(.secondary)
+                } header: { Text("3. Run it every day") } footer: {
+                    Text("It stops at once on days when no refresh is due.")
                 }
-                Section("Simple shortcut") {
-                    step(1, "Connect to LocalDevVPN", "Use the native Set VPN action with Connect.")
-                    step(2, "Wait 5 seconds", "Let the VPN route settle.")
-                    step(3, "Refresh All Apps", "Choose Strata's bundled SideStore action. Its source waits for the refresh result before returning.")
-                    step(4, "Wait 5 seconds", "Retained from your supplied shortcut.")
-                    step(5, "Disconnect LocalDevVPN", "If refresh errors or iOS interrupts the shortcut, this action may not run. Disconnect manually afterward if necessary.")
+                Section { Button("Done, I added it") { confirm() }.accessibilityIdentifier("vpn.setup.enable") } footer: {
+                    Text("An older “Set VPN” Shortcut keeps working on Wi-Fi. Turn its automation off so that you don't have two.")
                 }
-                Section("Optional daily automation") {
-                    Text("Create a daily Time of Day Personal Automation. Add Is Strata Refresh Due? → If Yes → Run Shortcut: Set VPN → End If. Choose Run Immediately where available. This outer check applies your selected 1–5 day interval; Set VPN itself stays simple.")
-                    Link("Apple's automation instructions", destination: URL(string: "https://support.apple.com/guide/shortcuts/apdfbdbd7123/ios")!)
-                    Link("Run Set VPN", destination: URL(string: "shortcuts://run-shortcut?name=Set%20VPN")!)
-                }
-                Section("Before enabling") {
-                    Text("The simple shortcut disconnects LocalDevVPN at the end without checking for other users. If a JIT session or another app still needs the VPN, omit Disconnect or wait until that session finishes.")
-                    Text("If iOS interrupts Shortcuts, requires unlocking, or replaces Strata during its own refresh, cleanup may not run and the VPN can remain connected. Check the result and expiry date. An app-open automation alone does not schedule refreshes.")
-                    Toggle("I added and checked the Set VPN Shortcut", isOn: $tested).accessibilityIdentifier("vpn.setup.confirmed")
-                    Button("Finish setup") { confirm() }.disabled(!tested).accessibilityIdentifier("vpn.setup.enable")
+                Section { EmptyView()
+                } footer: {
+                    Text("The VPN is only turned off again if the Shortcut turned it on and no JIT app uses it. If something stops the Shortcut while mobile data is off, Strata reminds you to turn it on.")
                 }
             }
-            .navigationTitle("VPN Shortcut").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Daily Automation").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }
+        .navigationViewStyle(.stack)
     }
+    private struct Step { let action: String; var note: String? = nil; var level = 0 }
+    private let recipe = [
+        Step(action: "Strata Refresh Gate (Text)", note: "Search for “Strata” to find this and the other Strata actions."),
+        Step(action: "If", note: "Refresh Gate result · is · RUN"),
+        Step(action: "LocalDevVPN: Enable", level: 1),
+        Step(action: "Wait 4 seconds", level: 1),
+        Step(action: "Get Strata Refresh Ready", note: "Add it three times in a row. The next step uses the last one.", level: 1),
+        Step(action: "If", note: "Last Refresh Ready result · is · MOBILE", level: 1),
+        Step(action: "Set Mobile Data: Off", level: 2),
+        Step(action: "Wait 3 seconds", level: 2),
+        Step(action: "Finish Strata Refresh", level: 2),
+        Step(action: "Set Mobile Data: On", level: 2),
+        Step(action: "End If", note: "Delete the “Otherwise” that Shortcuts adds.", level: 1),
+        Step(action: "Strata Disconnect Gate (Text)", level: 1),
+        Step(action: "If", note: "Disconnect Gate result · is · RUN", level: 1),
+        Step(action: "LocalDevVPN: Disable", level: 2),
+        Step(action: "End If", level: 1),
+        Step(action: "End If")
+    ]
+    private func run() {
+        LCUtils.appGroupUserDefault.set(Date().timeIntervalSince1970 + 120, forKey: "StrataRefreshRequestedUntil")
+        var link = URLComponents(string: "shortcuts://run-shortcut")!
+        link.queryItems = [URLQueryItem(name: "name", value: StrataAutoRefresh.shortcutName)]
+        UIApplication.shared.open(link.url!)
+    }
+    /// A Shortcut names the app its actions come from, so the premade one only fits a Strata with the bundle ID it was made for.
     private var premadeURL: URL? {
-        let url = Bundle.main.bundleURL.appendingPathComponent("Automation/Set VPN.shortcut")
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
-    }
-    private func step(_ number: Int, _ title: String, _ detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) { Text("\(number). \(title)").font(.headline); Text(detail).font(.subheadline).foregroundStyle(.secondary) }.padding(.vertical, 4)
+        let folder = Bundle.main.bundleURL.appendingPathComponent("Automation"), url = folder.appendingPathComponent("Strata Auto Refresh.shortcut")
+        let made = try? String(contentsOf: folder.appendingPathComponent("Strata Auto Refresh.txt"), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        return made == Bundle.main.bundleIdentifier && FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 }

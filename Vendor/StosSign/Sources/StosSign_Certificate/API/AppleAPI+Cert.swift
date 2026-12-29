@@ -27,7 +27,7 @@ public extension AppleAPI {
             throw AppleAPIError.invalidCertificateRequest
         }
 
-        print("PKey: \(String(data: certificateRequest.privateKey ?? Data(), encoding: .utf8) ?? "nil")")
+        // Strata: never log the private key.
 
         let url = qhURL.appendingPathComponent("ios/submitDevelopmentCSR.action")
         

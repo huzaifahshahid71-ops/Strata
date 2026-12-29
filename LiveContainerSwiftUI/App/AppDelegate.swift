@@ -13,9 +13,10 @@ import Intents
         if LCUtils.appGroupUserDefault.object(forKey: "LCJITEnablerType") == nil {
             LCUtils.appGroupUserDefault.set(JITEnablerType.BuiltIn.rawValue, forKey: "LCJITEnablerType")
         }
+        StrataAppleAccount.finishReinstall()
         StrataAutoRefresh.shared.register()
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
-            Task { @MainActor in StrataAutoRefresh.shared.checkDue() }
+            Task { @MainActor in StrataAutoRefresh.shared.checkDue(); StrataExternalDisplay.shared.start() }
         }
         application.shortcutItems = nil
         UserDefaults.standard.removeObject(forKey: "LCNeedToAcquireJIT")
@@ -48,7 +49,8 @@ import Intents
     
     func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
         let configuration = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
-        configuration.delegateClass = SceneDelegate.self
+        // Before iOS 27 a connected display arrives by itself; later StrataExternalDisplay asks for it.
+        configuration.delegateClass = connectingSceneSession.role == .windowApplication ? SceneDelegate.self : StrataExternalSceneDelegate.self
         return configuration
     }
     

@@ -28,8 +28,6 @@ uint32_t dyld_get_sdk_version(const struct mach_header* mh);
 + (NSDictionary *)strataPhoneApplications;
 + (void)strataOpenPhoneApplication:(NSString *)identifier completion:(void (^)(NSString * _Nullable error))completion;
 + (UIImage * _Nullable)strataPhoneApplicationIcon:(NSString *)identifier;
-+ (void)strataRefreshSideStore:(void (^)(NSString *error))completion;
-+ (void)strataCancelSideStoreRefresh;
 + (BOOL)strataCanDebug;
 + (NSDictionary *)strataMemoryStatus;
 + (void)strataToggleAppSwitcher;
@@ -40,10 +38,18 @@ uint32_t dyld_get_sdk_version(const struct mach_header* mh);
 + (void)validateJITLessSetupWithCompletionHandler:(void (^)(BOOL success, NSError *error))completionHandler;
 + (NSURL *)archiveIPAWithBundleName:(NSString*)newBundleName includingExtraInfoDict:(NSDictionary *)extraInfoDict error:(NSError **)error;
 + (NSData *)certificateData;
+/// A new key and certificate request (PEM, "key" and "request"), made with the OpenSSL that ZSign uses.
++ (NSDictionary<NSString *, NSData *> *)strataCertificateRequest;
+/// The same identity in the older .p12 encryption Apple's importer reads, or nil when the password is wrong.
++ (NSData *)strataAppleReadableP12:(NSData *)data password:(NSString *)password;
+/// A .p12 of a certificate and its key, or nil when they don't belong together.
++ (NSData *)strataP12WithCertificate:(NSData *)der privateKey:(NSData *)key password:(NSString *)password;
 + (NSDictionary *)strataCertificateMetadata:(NSData *)data password:(NSString *)password;
 + (void)launchMultitaskGuestApp:(NSString *)displayName fullScreen:(BOOL)fullScreen completionHandler:(void (^)(NSNumber *pid, NSError *error))completionHandler API_AVAILABLE(ios(16.0));
 + (void)launchMultitaskGuestApp:(NSString *)displayName fullScreen:(BOOL)fullScreen waitForJIT:(BOOL)waitForJIT completionHandler:(void (^)(NSNumber *pid, NSError *error))completionHandler API_AVAILABLE(ios(16.0));
 + (void)strataShowJITFailure:(NSString *)message forPID:(int)pid API_AVAILABLE(ios(17.4));
+/// The window scene on this device; never the one of a connected display.
++ (UIWindowScene * _Nullable)strataMainScene;
 + (void)strataPresentFullscreenGuestWithPID:(int)pid API_AVAILABLE(ios(17.4));
 + (void)launchMultitaskGuestApp:(NSString *)displayName completionHandler:(void (^)(NSNumber *pid, NSError *error))completionHandler API_AVAILABLE(ios(16.0));
 

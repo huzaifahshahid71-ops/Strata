@@ -10,7 +10,7 @@ import UIKit
     func apply() {
         let enabled = LCUtils.appGroupUserDefault.bool(forKey: Self.key)
         if !enabled { window?.isHidden = true; window = nil; return }
-        guard window == nil, let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first(where: { $0.activationState == .foregroundActive }) ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+        guard window == nil, let scene = LCUtils.strataMainScene() else { return }
         let overlay = UIWindow(windowScene: scene)
         overlay.windowLevel = .alert + 3
         overlay.isUserInteractionEnabled = false

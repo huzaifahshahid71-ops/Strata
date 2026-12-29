@@ -22,3 +22,11 @@ Pinned revision: c6e5f49cb4eb1a466eca1c66e3bf200ebbdab9e9. MIT license, retained
 ## ryC0
 
 The App Switcher deck layout and gesture model in `LiveContainer/StrataGuestControls.m` are adapted from ryC0 (`LiveContainerSwiftUI/Home/Screen/AppSwitcherView.swift`), https://github.com/Sami-Wali/ryC0, licensed under the GNU Affero General Public License v3.0, the same licence as Strata.
+
+## Omni
+
+Counting screen time (`StrataPlaytime.swift`, `StrataPlaytimeLog.swift`, the ideas for some widgets in `StrataWidgets.swift` and the counter in `LiveContainer/StrataGuestControls.m`) and the touchpad and display mode for external displays (in `StrataPhoneCover.m`) are adapted from Omni by HKL95, https://github.com/HKL95/Omni, itself based on Strata, licensed under the GNU Affero General Public License v3.0, the same licence as Strata.
+
+## isideload
+
+The requests for Apple's verification code by text message follow [isideload](https://github.com/nab138/isideload) by nab138 (MIT License).

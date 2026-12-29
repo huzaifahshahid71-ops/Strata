@@ -1,0 +1,1 @@
+module CMbedCrypto { header "mbedtls/base64.h" export * }

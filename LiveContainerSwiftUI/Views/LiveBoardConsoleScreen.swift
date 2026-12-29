@@ -90,6 +90,8 @@ struct LiveBoardConsoleScreen: View {
         GeometryReader { geometry in
             let landscape = geometry.size.width > geometry.size.height
             let iconScale = min(CGFloat(consoleLayout.iconScale), max(0.65, (geometry.size.height - 180) / 126))
+            // On high screens the button belongs under the app's name, until it is moved by hand.
+            let tall = landscape && geometry.size.height >= 400 && consoleLayout.launchX == 0 && consoleLayout.launchY == 0.72 && !movingLaunchButton
             ZStack {
                 // Follows the displayed backdrop, so it never appears while assigned artwork is decoding.
                 if let app = backdropTop?.iconApp {
@@ -107,7 +109,7 @@ struct LiveBoardConsoleScreen: View {
                     header(landscape: landscape).padding(.top, 4)
                     categoryTabs.padding(.bottom, 4)
                     if !bigPicture { carousel(landscape: landscape, scale: iconScale).padding(.leading, -24 - geometry.safeAreaInsets.leading).padding(.trailing, -24 - geometry.safeAreaInsets.trailing).padding(.top, 4) }
-                    hero(landscape: landscape).frame(maxHeight: .infinity, alignment: .bottomLeading)
+                    hero(landscape: landscape, room: tall ? 54 * CGFloat(consoleLayout.launchScale) + 20 : 0).frame(maxHeight: .infinity, alignment: .bottomLeading)
                     if bigPicture { carousel(landscape: landscape, scale: iconScale).padding(.leading, -24 - geometry.safeAreaInsets.leading).padding(.trailing, -24 - geometry.safeAreaInsets.trailing).padding(.top, 8) }
                     footer.padding(.top, landscape ? 8 : 22).padding(.bottom, 8)
                 }
@@ -140,7 +142,7 @@ struct LiveBoardConsoleScreen: View {
                                 if dragOrigin == nil { dragOrigin = CGPoint(x: consoleLayout.launchX, y: consoleLayout.launchY) }
                                 if let origin = dragOrigin { updateConsoleLayout { $0.launchX = origin.x + value.translation.width / travelX; $0.launchY = origin.y + value.translation.height / travelY } }
                             }.onEnded { _ in dragOrigin = nil }, including: movingLaunchButton ? .all : .none)
-                        .position(x: width / 2 + travelX * consoleLayout.launchX, y: height / 2 + travelY * consoleLayout.launchY)
+                        .position(x: width / 2 + travelX * consoleLayout.launchX, y: tall ? geometry.size.height - 52 - (bigPicture ? 126 * iconScale + 8 : 0) - height / 2 - 4 : height / 2 + travelY * consoleLayout.launchY)
                         .allowsHitTesting(!details)
                     if movingLaunchButton {
                         VStack { HStack { Spacer(); Button { movingLaunchButton = false; bindController() } label: { Image(systemName: "checkmark").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44) }.buttonStyle(.plain).liveBoardGlass(radius: 22).accessibilityLabel("Done moving").accessibilityIdentifier("console.layout.done").padding(8) }; Spacer() }
@@ -165,7 +167,7 @@ struct LiveBoardConsoleScreen: View {
         .sheet(isPresented: $managingCategories, onDismiss: bindController) { categoryManager }
         .sheet(isPresented: $searching, onDismiss: bindController) { searchSheet }
         .sheet(item: $picker, onDismiss: bindController) { request in
-            LiveBoardWallpaperPicker { image in
+            StrataArtworkPicker(name: apps.first { liveBoardAppKey($0) == request.key }.map { appCustomization.name($0) } ?? "", shape: .of(request.kind, mode: mode)) { image in
                 if let image {
                     do { try artwork.save(image, for: request.key, kind: request.kind, mode: mode) }
                     catch { artworkError = error.localizedDescription }
@@ -394,7 +396,7 @@ struct LiveBoardConsoleScreen: View {
         .overlay(shape.strokeBorder(.white.opacity(selected ? 0.9 : 0), lineWidth: 2))
         .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86), value: selected)
     }
-    @ViewBuilder private func hero(landscape: Bool) -> some View {
+    @ViewBuilder private func hero(landscape: Bool, room: CGFloat) -> some View {
         if let app = selected {
             VStack(alignment: .leading, spacing: landscape ? 4 : 14) {
                 Spacer(minLength: 8)
@@ -409,7 +411,7 @@ struct LiveBoardConsoleScreen: View {
                 if launchReturned {
                     Button("Resume controller navigation") { launchReturned = false; bindController() }.font(.caption).foregroundStyle(.white.opacity(0.6))
                 }
-                Spacer(minLength: landscape ? 4 : 28)
+                if room > 0 { Color.clear.frame(height: room) } else { Spacer(minLength: landscape ? 4 : 28) }
             }
         } else {
             VStack(alignment: .leading, spacing: 16) {

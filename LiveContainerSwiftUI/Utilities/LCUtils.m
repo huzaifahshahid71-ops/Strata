@@ -11,7 +11,7 @@
 #import "../../LiveContainer/StrataGuestControls.h"
 #import "../../LiveContainer/LCSharedUtils.h"
 #import "LCAppInfo.h"
-#import "../../MultitaskSupport/DecoratedAppSceneViewController.h"
+#import "../MultitaskSupport/DecoratedAppSceneViewController.h"
 #import "../../ZSign/zsigner.h"
 #import "LiveContainerSwiftUI-Swift.h"
 
@@ -29,22 +29,6 @@
 @end
 
 @implementation LCUtils
-+ (void)strataRefreshSideStore:(void (^)(NSString *error))completion {
-    Class bridge = NSClassFromString(@"StrataSideStoreRefreshBridge");
-    if (!bridge) {
-        dlopen("@executable_path/Frameworks/SideStoreSupport.framework/SideStoreSupport", RTLD_LAZY);
-        bridge = NSClassFromString(@"StrataSideStoreRefreshBridge");
-    }
-    if (![bridge respondsToSelector:@selector(refreshWithCompletion:)]) {
-        completion(@"This installation does not include the Strata SideStore refresh bridge. Install the combined update and keep all extensions."); return;
-    }
-    [(id<StrataRefreshBridgeAPI>)bridge refreshWithCompletion:completion];
-}
-+ (void)strataCancelSideStoreRefresh {
-    Class bridge = NSClassFromString(@"StrataSideStoreRefreshBridge");
-    if ([bridge respondsToSelector:@selector(cancel)]) [(id<StrataRefreshBridgeAPI>)bridge cancel];
-}
-
 + (void)strataSetSwitcherLiveProvider:(UIView *(^)(NSString *))live front:(NSString *(^)(void))front {
     StrataSetSwitcherProviders(live, front);
 }
@@ -55,6 +39,15 @@
         for (UIWindow *candidate in scene.windows) if (candidate.isKeyWindow) { window = candidate; break; }
     }
     StrataToggleHostControls(window);
+}
++ (UIWindowScene *)strataMainScene {
+    UIWindowScene *other = nil;
+    for (UIWindowScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class] || ![scene.session.role isEqualToString:UIWindowSceneSessionRoleApplication]) continue;
+        if (scene.activationState == UISceneActivationStateForegroundActive && scene.keyWindow) return scene;
+        if (!other || scene.activationState == UISceneActivationStateForegroundInactive) other = scene;
+    }
+    return other;
 }
 + (BOOL)strataCanDebug {
     void *task = SecTaskCreateFromSelf(NULL);
@@ -186,7 +179,8 @@
     }
     
     // in LC2, attempt to guess LC1's LiveProcess extension
-    NSString *bundleID = [NSString stringWithFormat:@"com.kdt.livecontainer.%@.LiveProcess", LCSharedUtils.teamIdentifier];
+    NSString *bundleID = [[@"com.kdt.livecontainer" stringByAppendingPathExtension:LCSharedUtils.teamIdentifier]
+                          stringByAppendingPathExtension:@"LiveProcess"];
     if([NSExtension extensionWithIdentifier:bundleID error:nil]) {
         return bundleID;
     }
@@ -224,7 +218,7 @@
             }
         }
         
-        UIViewController *rootVC = ((UIWindowScene *)UIApplication.sharedApplication.connectedScenes.anyObject).keyWindow.rootViewController;
+        UIViewController *rootVC = [self strataMainScene].keyWindow.rootViewController;
         DecoratedAppSceneViewController *launcherView = [[DecoratedAppSceneViewController alloc] initWindowName:displayName bundleId:bundleId dataUUID:dataUUID rootVC:rootVC fullScreen:fullScreen jitToken:waitForJIT ? NSUUID.UUID.UUIDString : nil];
         if (fullScreen) {
             MultitaskDockManager.shared.isCollapsed = YES;
@@ -363,6 +357,22 @@
     NSString *password = identity ? identity[@"password"] : LCSharedUtils.certificatePassword;
     return [NSClassFromString(@"ZSigner") signMachOPathArr:paths bundleId:NSBundle.mainBundle.bundleIdentifier cert:data
                                                       pass:password completionHandler:completionHandler];
+}
+
++ (NSDictionary<NSString *, NSData *> *)strataCertificateRequest {
+    NSError *error = nil;
+    [self loadStoreFrameworksWithError2:&error];
+    return error ? nil : [NSClassFromString(@"ZSigner") strataCertificateRequestNamed:@"Strata"];
+}
++ (NSData *)strataAppleReadableP12:(NSData *)data password:(NSString *)password {
+    NSError *error = nil;
+    [self loadStoreFrameworksWithError2:&error];
+    return error ? nil : [NSClassFromString(@"ZSigner") strataAppleReadableP12:data password:password name:@"Strata"];
+}
++ (NSData *)strataP12WithCertificate:(NSData *)der privateKey:(NSData *)key password:(NSString *)password {
+    NSError *error = nil;
+    [self loadStoreFrameworksWithError2:&error];
+    return error ? nil : [NSClassFromString(@"ZSigner") strataP12WithCertificate:der privateKey:key password:password name:@"Strata"];
 }
 
 + (NSString*)getCertTeamIdWithKeyData:(NSData*)keyData password:(NSString*)password {
@@ -622,19 +632,17 @@
     }
     
     // we don't care about errors when removing unnecessary files. errors occur probably because the file does not exist
-    // we remove the extension
+    // we remove the extension and all sidestore stuff
     [manager removeItemAtURL:[appBundlePath URLByAppendingPathComponent:@"PlugIns"] error:nil];
-    // remove all sidestore stuff
-    if([NSUserDefaults sideStoreExist]) {
-        [manager removeItemAtURL:[appBundlePath URLByAppendingPathComponent:@"Frameworks/SideStoreSupport.framework"] error:nil];
-        [manager removeItemAtURL:[appBundlePath URLByAppendingPathComponent:@"Frameworks/SideStore.framework"] error:nil];
-        [manager removeItemAtURL:[appBundlePath URLByAppendingPathComponent:@"Frameworks/SideStoreApp.framework"] error:nil];
-        [manager removeItemAtURL:[appBundlePath URLByAppendingPathComponent:@"Intents.intentdefinition"] error:nil];
-        [manager removeItemAtURL:[appBundlePath URLByAppendingPathComponent:@"ViewApp.intentdefinition"] error:nil];
-        [manager removeItemAtURL:[appBundlePath URLByAppendingPathComponent:@"Metadata.appintents"] error:nil];
-        [infoDict removeObjectForKey:@"INIntentsSupported"];
-        [infoDict removeObjectForKey:@"NSUserActivityTypes"];
-    }
+    [manager removeItemAtURL:[appBundlePath URLByAppendingPathComponent:@"Frameworks/SideStoreSupport.framework"] error:nil];
+    [manager removeItemAtURL:[appBundlePath URLByAppendingPathComponent:@"Frameworks/SideStore.framework"] error:nil];
+    [manager removeItemAtURL:[appBundlePath URLByAppendingPathComponent:@"Frameworks/SideStoreApp.framework"] error:nil];
+    [manager removeItemAtURL:[appBundlePath URLByAppendingPathComponent:@"Frameworks/InstallerCompatibility.framework"] error:nil];
+    [manager removeItemAtURL:[appBundlePath URLByAppendingPathComponent:@"Intents.intentdefinition"] error:nil];
+    [manager removeItemAtURL:[appBundlePath URLByAppendingPathComponent:@"ViewApp.intentdefinition"] error:nil];
+    [manager removeItemAtURL:[appBundlePath URLByAppendingPathComponent:@"Metadata.appintents"] error:nil];
+    [infoDict removeObjectForKey:@"INIntentsSupported"];
+    [infoDict removeObjectForKey:@"NSUserActivityTypes"];
     
     [infoDict writeToURL:infoPath error:error];
     

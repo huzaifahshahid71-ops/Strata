@@ -18,6 +18,20 @@ NSString* FBSOpenApplicationOptionKeyActivateAsClassic = @"__ActivateAsClassic";
 NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
 
 @implementation LCSharedUtils
++ (NSURL *)strataContainerURLForBookmark:(NSData *)bookmark documents:(NSString *)documents error:(NSError **)error {
+    BOOL stale = NO;
+    NSURL *url = [NSURL URLByResolvingBookmarkData:bookmark options:0 relativeToURL:nil bookmarkDataIsStale:&stale error:error];
+    if (url && [url startAccessingSecurityScopedResource]) return url;
+    NSFileManager *files = NSFileManager.defaultManager;
+    if (url && [files isWritableFileAtPath:url.path]) return url;
+    // Its path as it was, whose first part changes when Strata is installed again.
+    NSString *path = url.path ?: [NSURL resourceValuesForKeys:@[NSURLPathKey] fromBookmarkData:bookmark][NSURLPathKey];
+    NSRange inside = [path rangeOfString:@"/Documents/"];
+    if (inside.location == NSNotFound || ![path containsString:@"/Containers/Data/Application/"]) return nil;
+    NSString *own = [documents stringByAppendingPathComponent:[path substringFromIndex:NSMaxRange(inside)]];
+    // Strata's description file proves that it is the same folder and not another app's.
+    return [files fileExistsAtPath:[own stringByAppendingPathComponent:@"LCContainerInfo.plist"]] ? [NSURL fileURLWithPath:own isDirectory:YES] : nil;
+}
 
 + (void)strataStopHostJIT {
     if (strataHostHelper) { [strataHostHelper _kill:0]; strataHostHelper = nil; }
@@ -112,7 +126,7 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
         void* taskSelf = SecTaskCreateFromSelf(NULL);
         CFErrorRef error = NULL;
         CFTypeRef cfans = SecTaskCopyValueForEntitlement(taskSelf, CFSTR("com.apple.developer.team-identifier"), &error);
-        if(CFGetTypeID(cfans) == CFStringGetTypeID()) {
+        if(cfans && CFGetTypeID(cfans) == CFStringGetTypeID()) {
             ans = (__bridge NSString*)cfans;
         }
         CFRelease(taskSelf);
@@ -149,8 +163,8 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
     static NSString *appGroupID = @"Unknown";
     dispatch_once(&once, ^{
         NSArray* possibleAppGroups = @[
-            [@"group.com.SideStore.SideStore." stringByAppendingString:[self teamIdentifier]],
-            [@"group.com.rileytestut.AltStore." stringByAppendingString:[self teamIdentifier]]
+            [@"group.com.SideStore.SideStore" stringByAppendingPathExtension:[self teamIdentifier]],
+            [@"group.com.rileytestut.AltStore" stringByAppendingPathExtension:[self teamIdentifier]]
         ];
         
         // we prefer app groups with "Apps" in it, which indicate this app group is actually used by the store.
@@ -321,7 +335,6 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
         [workspace openApplicationWithBundleIdentifier:NSUserDefaults.lcMainBundle.bundleIdentifier
                                          configuration:configuration
                                      completionHandler:^(BOOL success, NSError* error) {
-            NSLog(@"success=%d error=%@", success, error);
             completionHandler(success);
         }];
     }

@@ -1,14 +1,18 @@
 import SwiftUI
 struct StrataSwitcherSettings: View {
     @AppStorage("StrataSwitcherStyle", store: LCUtils.appGroupUserDefault) private var style = "cards"
+    @AppStorage("StrataSwitcherEnabled", store: LCUtils.appGroupUserDefault) private var enabled = true
     let apps: [LCAppModel]
     @State private var pinned: [String] = []
     var body: some View {
         Form {
-            Section { Text("Three-finger tap shows running apps and your pinned shortcuts. The same app strip is used in Strata and inside guests.").font(.subheadline) }
+            Section {
+                Toggle("App Switcher", isOn: $enabled).accessibilityIdentifier("strata.switcher.enabled")
+            } footer: { Text(enabled ? "Three-finger tap shows running apps and your pinned shortcuts, in Strata and inside apps." : "Off: a three-finger tap goes to the app, as without Strata.") }
+            if enabled {
             Section {
                 Picker("Style", selection: $style) { Text("Cards").tag("cards"); Text("Compact strip").tag("strip") }.pickerStyle(.segmented)
-            } header: { Text("Three-finger tap") } footer: { Text("Cards: tap to switch, swipe a card up to close it. Works in Strata and inside apps.") }
+            } header: { Text("Style") } footer: { Text(style == "cards" ? "Cards: tap to switch, swipe a card up to close it." : "Compact strip: a small bar of app icons at the side of the screen.") }
             Section("Pinned apps") {
                 ForEach(apps, id: \.self) { app in
                     Toggle(LiveBoardAppCustomization.shared.name(app), isOn: Binding(get: { pinned.contains(liveBoardAppKey(app)) }, set: { enabled in
@@ -17,6 +21,7 @@ struct StrataSwitcherSettings: View {
                         LCUtils.appGroupUserDefault.set(pinned, forKey: "StrataSwitcherPinnedApps")
                     }))
                 }
+            }
             }
         }.navigationTitle("App Switcher").navigationBarTitleDisplayMode(.inline)
             .onAppear { pinned = LCUtils.appGroupUserDefault.stringArray(forKey: "StrataSwitcherPinnedApps") ?? [] }

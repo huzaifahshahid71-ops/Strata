@@ -74,3 +74,11 @@ precondition(upgraded.widgets.count == 1 && upgraded.widgets[0].appearance == .g
 var glass = upgraded; glass.widgets[0].appearance = .glass
 precondition(LiveBoardHomeLayout.decode(glass.encoded).widgets[0].appearance == .glass)
 print("PASS: existing widgets migrate without loss; gradient/glass preference persists.")
+
+// Each copy of Strata keeps its own arrangement, and empty pages can be cleared without losing anything.
+precondition(LiveBoardHomeLayout.storageKey(scheme: "LiveContainer") == "LiveBoardHomeLayout" && LiveBoardHomeLayout.storageKey(scheme: nil) == "LiveBoardHomeLayout" && LiveBoardHomeLayout.storageKey(scheme: "livecontainer2") == "LiveBoardHomeLayout.livecontainer2")
+var untidy = LiveBoardHomeLayout(); untidy.initialized = true
+untidy.place("a", on: 0); untidy.place("b", on: 3); untidy.pages.append(Array(repeating: nil, count: LiveBoardHomeLayout.capacity)); untidy.removeEmptyPages()
+precondition(untidy.pages.count == 2 && untidy.pages[0].contains("a") && untidy.pages[1].contains("b"))
+untidy.removePlacement("a"); untidy.removePlacement("b"); untidy.removeEmptyPages(); precondition(untidy.pages.count == 1)
+print("Separate arrangements passed")

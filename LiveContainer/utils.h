@@ -11,8 +11,13 @@ int csops_audittoken(pid_t pid, unsigned int ops, void * useraddr, size_t usersi
 #define CS_DEBUGGED 0x10000000
 int csops(pid_t pid, unsigned int ops, void *useraddr, size_t usersize);
 void os_unfair_recursive_lock_lock_with_options(void* lock, uint32_t options);
+// Public since the iOS 27.3 SDK.
+#if __has_include(<os/recursive_lock.h>)
+#include <os/recursive_lock.h>
+#else
 void os_unfair_recursive_lock_unlock(void* lock);
 bool os_unfair_recursive_lock_trylock(void* lock);
+#endif
 bool os_unfair_recursive_lock_tryunlock4objc(void* lock);
 
 struct dyld_all_image_infos *_alt_dyld_get_all_image_infos(void);

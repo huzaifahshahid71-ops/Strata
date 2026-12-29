@@ -91,10 +91,7 @@ class LCContainer : ObservableObject, Hashable {
         if let bookmarkData {
 
                 do {
-                    var isStale = false
-                    let url = try URL(resolvingBookmarkData: bookmarkData, bookmarkDataIsStale: &isStale)
-
-                    self.resolvedContainerURL = url
+                    self.resolvedContainerURL = try LCSharedUtils.strataContainerURL(forBookmark: bookmarkData, documents: LCPath.docPath.path)
 
                 } catch {
                     print(error.localizedDescription)

@@ -84,7 +84,7 @@ struct LiveBoardAppAppearance: View {
                 }
                 Section("App icon") {
                     LiveBoardIconImage(app: app, dark: false).frame(width: 72, height: 72).clipShape(RoundedRectangle(cornerRadius: 16))
-                    Button("Choose image from Photos") { choosingIcon = true }.accessibilityIdentifier("appearance.chooseIcon")
+                    Button("Choose an image") { choosingIcon = true }.accessibilityIdentifier("appearance.chooseIcon")
                     Button("Restore original icon") { customization.resetIcon(app) }
                     Text("Names and icons appear in all interfaces. Console cover artwork stays separate.").font(.footnote).foregroundStyle(.secondary)
                 }
@@ -94,7 +94,7 @@ struct LiveBoardAppAppearance: View {
         }.navigationViewStyle(.stack)
         .onAppear { name = customization.name(app) }
         .sheet(isPresented: $choosingIcon) {
-            LiveBoardWallpaperPicker { image in
+            StrataArtworkPicker(name: customization.name(app), shape: .icon) { image in
                 if let image { do { try customization.saveIcon(image, app: app) } catch { self.error = error.localizedDescription } }
                 choosingIcon = false
             }

@@ -7,6 +7,8 @@
 #include <dlfcn.h>
 #include <stdlib.h>
 #include <sys/mman.h>
+#include <os/lock.h>
+#include <mach-o/dyld_images.h>
 #import "../../litehook/src/litehook.h"
 #import "LCMachOUtils.h"
 #include "mach_excServer.h"
@@ -350,6 +352,58 @@ void DyldHookLoadableIntoProcess(void) {
 }
 #endif
 
+#pragma mark - Loaded-image list
+// Games built with Unreal walk dyld's own image list (task_info TASK_DYLD_INFO) as they start. dyld sets that list
+// to NULL while it loads something else on another thread, such as iOS's accessibility bundles, and the walk then
+// crashes. Apps get a finished copy of the list instead, made with dyld's locked calls.
+static bool strataIsGuestImage(const mach_header_u *header) {
+    if (header->flags & MH_DYLIB_IN_CACHE) return false;
+    Dl_info info;
+    return dladdr(header, &info) && info.dli_fname && strstr(info.dli_fname, "/Applications/");
+}
+
+static struct dyld_all_image_infos *strataImageListCopy(const struct dyld_all_image_infos *live) {
+    static os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
+    static struct dyld_all_image_infos *last;
+    // Outside our lock: a thread that is loading an image holds dyld's lock and may ask for the list too.
+    uint32_t count = orig_dyld_image_count();
+    struct dyld_image_info *list = calloc(count + 1, sizeof(*list));
+    if (!list) return NULL;
+    uint32_t used = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        const struct mach_header *header = orig_dyld_get_image_header(i);
+        const char *name = orig_dyld_get_image_name(i);
+        if (!header || !name) continue;
+        list[used].imageLoadAddress = header;
+        list[used++].imageFilePath = name;
+    }
+    os_unfair_lock_lock(&lock);
+    // An app may keep the pointer, so a copy is never freed; the same list is handed out again.
+    struct dyld_all_image_infos *copy = last;
+    if (!copy || copy->infoArrayCount != used || memcmp(copy->infoArray, list, used * sizeof(*list))) {
+        copy = malloc(sizeof(*copy));
+        if (copy) {
+            memcpy(copy, live, sizeof(*copy));
+            copy->infoArrayCount = used;
+            copy->infoArray = list;
+            last = copy;
+            list = NULL;
+        }
+    }
+    os_unfair_lock_unlock(&lock);
+    free(list);
+    return copy;
+}
+
+static kern_return_t hook_task_info(task_name_t task, task_flavor_t flavor, task_info_t out, mach_msg_type_number_t *count) {
+    kern_return_t result = task_info(task, flavor, out, count);
+    if (result != KERN_SUCCESS || flavor != TASK_DYLD_INFO || task != mach_task_self() || !out) return result;
+    task_dyld_info_t info = (task_dyld_info_t)out;
+    struct dyld_all_image_infos *copy = info->all_image_info_addr ? strataImageListCopy((void *)info->all_image_info_addr) : NULL;
+    if (copy) info->all_image_info_addr = (mach_vm_address_t)copy;
+    return result;
+}
+
 void DyldHooksInit(bool hideLiveContainer, bool hookDlopen, uint32_t spoofSDKVersion) {
     // iterate through loaded images and find LiveContainer it self
     int imageCount = _dyld_image_count();
@@ -370,6 +424,7 @@ void DyldHooksInit(bool hideLiveContainer, bool hookDlopen, uint32_t spoofSDKVer
     
     // hook dlsym to solve RTLD_MAIN_ONLY, hook other functions to hide LiveContainer itself
     litehook_rebind_symbol(LITEHOOK_REBIND_GLOBAL, dlsym, hook_dlsym, nil);
+    litehook_rebind_symbol(LITEHOOK_REBIND_GLOBAL, task_info, hook_task_info, strataIsGuestImage);
     if(hideLiveContainer) {
         litehook_rebind_symbol(LITEHOOK_REBIND_GLOBAL, _dyld_image_count, hook_dyld_image_count, nil);
         litehook_rebind_symbol(LITEHOOK_REBIND_GLOBAL, _dyld_get_image_header, hook_dyld_get_image_header, nil);
@@ -632,10 +687,12 @@ void* jitless_hook_mmap(void *addr, size_t len, int prot, int flags, int fd, off
 }
 
 static void *machOChainedFixupsValidLinkedit;
+static void *machOHeaderValidLinkeditStructure;
 static void *machoErrorCtor;
 
-void bypass_seg_count_check(void (^block)(void)) {
+void bypass_linkedit_checks(void (^block)(void)) {
     void *validLinkedit = findDyldSymbolWithCache(@"__ZNK6mach_o13ChainedFixups13validLinkeditEybNSt3__14spanIKNS_13MappedSegmentELm18446744073709551615EEEb", &machOChainedFixupsValidLinkedit);
+    void *validLinkeditStructure = findDyldSymbolWithCache(@"__ZNK6mach_o6Header22validStructureLinkeditERKNS_6PolicyEy", &machOHeaderValidLinkeditStructure);
     arm_debug_state64_t origValidLinkeditDebugState = {0};
     exception_mask_t validLinkeditMask = EXC_MASK_BREAKPOINT;
     mach_msg_type_number_t validLinkeditMasksCnt = 1;
@@ -653,6 +710,8 @@ void bypass_seg_count_check(void (^block)(void)) {
         arm_debug_state64_t hookDebugState = origValidLinkeditDebugState;
         hookDebugState.__bvr[1] = (uint64_t)validLinkedit;
         hookDebugState.__bcr[1] = 0x1e5;
+        hookDebugState.__bvr[2] = (uint64_t)validLinkeditStructure;
+        hookDebugState.__bcr[2] = 0x1e5;
         thread_set_state(thread, ARM_DEBUG_STATE64, (thread_state_t)&hookDebugState, ARM_DEBUG_STATE64_COUNT);
     }
 
@@ -702,7 +761,7 @@ kern_return_t catch_mach_exception_raise_state( mach_port_t exception_port, exce
         *new_stateCnt = old_stateCnt;
         arm_thread_state64_set_pc_fptr(*new, jitless_hook_mmap);
         return KERN_SUCCESS;
-    } else if (pc == (uint64_t)machOChainedFixupsValidLinkedit) {
+    } else if (pc == (uint64_t)machOChainedFixupsValidLinkedit || pc == (uint64_t)machOHeaderValidLinkeditStructure) {
         *new = *old;
         *new_stateCnt = old_stateCnt;
         static char emptyValidLinkeditBuffer[100] = "Create an issue on LiveContainer GitHub if you see this.";

@@ -14,7 +14,7 @@ enum LiveBoardBuiltInJIT {
         let data = try Data(contentsOf: url)
         try StrataPairingRecord.validate(data)
         try FileManager.default.createDirectory(at: pairingURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: pairingURL, options: [.atomic, .completeFileProtection])
+        try data.write(to: pairingURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
     static func enable(pid: Int32 = getpid(), script: String?, operation: String = "enable", onGuestAttached: (() -> Void)? = nil, progress: @escaping (String) -> Void) async -> Bool {
         var recentMessages: [String] = []

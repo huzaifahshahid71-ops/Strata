@@ -7,7 +7,7 @@ swiftc LiveContainerSwiftUI/Views/LiveBoardHomeLayout.swift Tests/home-widget-te
 /tmp/strata-home-check
 swiftc -framework JavaScriptCore ShareExtension/StrataJITScriptSafety.swift Tests/jit-script-tests/main.swift -o /tmp/strata-script-check
 /tmp/strata-script-check
-clang -fobjc-arc -fblocks -framework Foundation -I LiveProcess -I MultitaskSupport LiveProcess/StrataJITGuestGate.m Tests/guest-gate-tests/main.m -o /tmp/strata-gate-check
+clang -fobjc-arc -fblocks -framework Foundation -I LiveProcess -I LiveContainerSwiftUI/MultitaskSupport LiveProcess/StrataJITGuestGate.m Tests/guest-gate-tests/main.m -o /tmp/strata-gate-check
 /tmp/strata-gate-check
 ```
 
@@ -20,7 +20,7 @@ swiftc LiveContainerSwiftUI/Views/StrataRefreshPolicy.swift Tests/refresh-policy
 /tmp/strata-refresh-check
 ```
 
-These checks cover the 1–5 day bounds, exact due-time boundaries, initial refresh and one-hour automatic retry throttling. They do not prove iOS background scheduling or successful SideStore signing.
+These checks cover the 1–5 day bounds, due times worked out from the expiry (also after a reinstall), one-hour retry throttling and the next background request. They do not prove iOS background scheduling or a refresh.
 
 R27 Tools layout persistence and recovery:
 
@@ -37,3 +37,10 @@ swiftc SideStoreSupport/StrataAutomationPolicy.swift Tests/automation-policy-tes
 ```
 
 Tests cover 1–5 day due checks, disabled schedules, retry throttling, active-refresh suppression, and conservative VPN cleanup while JIT remains active. They do not prove that iOS will run a Personal Automation or complete a self-update without interruption.
+
+Playtime:
+
+```sh
+swiftc LiveContainerSwiftUI/Views/StrataPlaytimeLog.swift LiveContainerSwiftUI/Views/StrataUsage.swift Tests/playtime-tests/main.swift -o /tmp/strata-playtime-check
+/tmp/strata-playtime-check
+```

@@ -37,6 +37,7 @@ public final class Authentication {
             "pbe": false,
             "prkgen": true,
             "svct": "iCloud",
+            "capp": "Xcode",
             "loc": Locale.current.identifier,
             "X-Apple-Locale": Locale.current.identifier,
             "X-Apple-I-MD": anisetteData.oneTimePassword,
@@ -194,13 +195,34 @@ public final class Authentication {
                 "u": dsid
             ]
             
-            
-            let token = try await fetchAuthToken(
-                app: app,
-                parameters: tokenParameters,
-                context: context,
-                anisetteData: anisetteData
-            )
+            let token: String
+            do {
+                token = try await fetchAuthToken(
+                    app: app,
+                    parameters: tokenParameters,
+                    context: context,
+                    anisetteData: anisetteData
+                )
+            } catch AppleAPIError.customError(code: -22411, message: _) {
+                // Apple accepted the password but wants the code only now, and says it has already sent it.
+                guard let verificationHandler = verificationHandler else {
+                    throw AppleAPIError.requiresTwoFactorAuthentication
+                }
+                try await requestTrustedDeviceTwoFactorCode(
+                    dsid: dsid,
+                    idmsToken: idmsToken,
+                    alreadySent: true,
+                    anisetteData: macOSClientInfo,
+                    verificationHandler: verificationHandler
+                )
+                return try await authenticate(
+                    appleID: unsanitizedAppleID,
+                    password: password,
+                    anisetteData: anisetteData,
+                    smsClientInfo: smsClientInfo,
+                    verificationHandler: verificationHandler
+                )
+            }
             
             let session = AppleAPISession(
                 dsid: dsid,
@@ -253,6 +275,9 @@ public final class Authentication {
             "X-MMe-Client-Info": anisetteData.deviceDescription,
             "Accept": "*/*",
             "User-Agent": "AuthKit/1 (Macintosh; OS X 26.6) (com.apple.dt.Xcode/26.0)",
+            // Since December 2026 Apple refuses clients that don't say they are Xcode (-20970, -29004).
+            "X-Apple-I-Client-Bundle-Id": "com.apple.dt.Xcode",
+            "X-Apple-Client-App-Name": "Xcode",
             "Connection": "close"
         ]
         
@@ -316,6 +341,8 @@ public final class Authentication {
             "Content-Type": "application/x-plist",
             "User-Agent": "Xcode",
             "X-Apple-App-Info": "com.apple.gs.xcode.auth",
+            "X-Apple-I-Client-Bundle-Id": "com.apple.dt.Xcode",
+            "X-Apple-Client-App-Name": "Xcode",
             "X-Xcode-Version": "27.0 (27A5218g)",
             "X-Apple-Identity-Token": encodedIdentityToken,
             "X-Apple-I-MD-M": anisetteData.machineID,
@@ -375,24 +402,145 @@ public final class Authentication {
         return authToken
     }
 
+    // MARK: Strata: asking for the code (trusted devices, or a text message)
+    // The text message requests follow isideload (nab138, MIT): Apple's JSON API with the account's own phone numbers.
+    public struct TrustedNumber: Identifiable, Sendable { public let id: Int; public let lastDigits: String }
+    /// What happened to the last request for a code (for the UI).
+    public nonisolated(unsafe) static var lastCodeDelivery: String = ""
+    /// The account's phone numbers that can get a code by text message. Only the last digits are kept.
+    public nonisolated(unsafe) static var trustedNumbers: [TrustedNumber] = []
+    /// Where to write what Apple answered. Never gets account details.
+    public nonisolated(unsafe) static var codeTrace: ((String) -> Void)?
+    private nonisolated(unsafe) static var pendingTwoFactor: (dsid: String, idmsToken: String, anisette: AnisetteData)?
+    /// The phone number a text message was sent to; the code is then checked against that number.
+    private nonisolated(unsafe) static var smsNumber: Int?
+
+    private static func codeRequest(_ path: String, method: String, body: [String: Any]? = nil) async throws -> (Int, [String: Any]) {
+        guard let pending = pendingTwoFactor else { throw AppleAPIError.requiresTwoFactorAuthentication }
+        var request = makeTwoFactorCodeRequest(url: URL(string: "https://gsa.apple.com" + path)!, dsid: pending.dsid, idmsToken: pending.idmsToken, anisetteData: pending.anisette)
+        request.httpMethod = method
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let body { request.httpBody = try JSONSerialization.data(withJSONObject: body) }
+        let (data, response) = try await AppleAPI.shared.session.data(for: request)
+        return ((response as? HTTPURLResponse)?.statusCode ?? 0, (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:])
+    }
+    static func numbers(in reply: [String: Any]) -> [TrustedNumber] {
+        (reply["trustedPhoneNumbers"] as? [[String: Any]] ?? []).compactMap { entry in
+            (entry["id"] as? Int).map { TrustedNumber(id: $0, lastDigits: entry["lastTwoDigits"] as? String ?? "") }
+        }
+    }
+    static func serviceError(in reply: [String: Any]) -> (code: String, message: String)? {
+        guard let first = (reply["serviceErrors"] as? [[String: Any]])?.first else { return nil }
+        return (first["code"] as? String ?? "unknown", first["message"] as? String ?? first["title"] as? String ?? "")
+    }
+    private static func loadTrustedNumbers() async {
+        do {
+            let (status, reply) = try await codeRequest("/auth", method: "GET")
+            trustedNumbers = numbers(in: reply)
+            codeTrace?("phone numbers: HTTP \(status), \(trustedNumbers.count) found")
+        } catch { codeTrace?("phone numbers: \((error as NSError).code)") }
+    }
+
+    @discardableResult
+    private static func pushTrustedDeviceCode() async -> Bool {
+        guard let pending = pendingTwoFactor else { return false }
+        let request = makeTwoFactorCodeRequest(url: URL(string: "https://gsa.apple.com/auth/verify/trusteddevice")!, dsid: pending.dsid, idmsToken: pending.idmsToken, anisetteData: pending.anisette)
+        do {
+            let (_, response) = try await AppleAPI.shared.session.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            codeTrace?("devices: HTTP \(status)")
+            let sent = (200..<300).contains(status)
+            lastCodeDelivery = sent ? "Apple was asked to show a code on your devices. If none appears in a few seconds, get it by text message."
+                                    : "Apple didn't send a code to your devices (HTTP \(status))."
+            return sent
+        } catch {
+            codeTrace?("devices: \((error as NSError).code)")
+            lastCodeDelivery = "Couldn't ask Apple to send the code: \(error.localizedDescription)"
+            return false
+        }
+    }
+    /// Asks Apple to show the code on trusted devices again.
+    public static func resendTrustedDeviceCode() async -> String {
+        guard pendingTwoFactor != nil else { return "No sign-in is waiting for a code." }
+        smsNumber = nil
+        await pushTrustedDeviceCode()
+        return lastCodeDelivery
+    }
+    /// Sends the code by text message to one of the account's trusted phone numbers instead (the first, if none is given).
+    public static func sendCodeBySMS(to wanted: Int? = nil) async -> String {
+        guard pendingTwoFactor != nil else { return "No sign-in is waiting for a code." }
+        if trustedNumbers.isEmpty { await loadTrustedNumbers() }
+        await textCode(to: wanted ?? trustedNumbers.first?.id ?? 1, mayRetry: true)
+        return lastCodeDelivery
+    }
+    @discardableResult
+    private static func textCode(to id: Int, mayRetry: Bool) async -> Bool {
+        let digits = { trustedNumbers.first { $0.id == id }.map { $0.lastDigits.isEmpty ? "" : " ending in \($0.lastDigits)" } ?? "" }
+        do {
+            let (status, reply) = try await codeRequest("/auth/verify/phone", method: "PUT", body: ["phoneNumber": ["id": id], "mode": "sms"])
+            let problem = serviceError(in: reply)
+            codeTrace?("text message: HTTP \(status)\(problem.map { " " + $0.code } ?? "")")
+            if (200..<300).contains(status) {
+                smsNumber = id; lastCodeDelivery = "A code was sent by text message to your phone number\(digits())."
+                return true
+            }
+            if let problem {
+                // Apple sends no new message, but the last code still works.
+                if ["-22979", "-22981"].contains(problem.code) { smsNumber = id }
+                lastCodeDelivery = problem.message.isEmpty ? "Apple didn't send a text message (\(problem.code))." : problem.message
+                return smsNumber == id
+            }
+            let known = numbers(in: reply)
+            if status == 412, !known.isEmpty {
+                trustedNumbers = known
+                if known.contains(where: { $0.id == id }) {
+                    smsNumber = id; lastCodeDelivery = "Use the code from the last text message to your phone number\(digits())."
+                    return true
+                }
+                // The account doesn't have that number; Apple says which ones it has.
+                if mayRetry { return await textCode(to: known[0].id, mayRetry: false) }
+            }
+            lastCodeDelivery = "Apple didn't send a text message (HTTP \(status))."
+        } catch {
+            codeTrace?("text message: \((error as NSError).code)")
+            lastCodeDelivery = "Couldn't request a text message: \(error.localizedDescription)"
+        }
+        return false
+    }
+    /// Whether Apple accepts the code from the text message.
+    private static func acceptsTextedCode(_ code: String, number: Int) async throws -> Bool {
+        let (status, reply) = try await codeRequest("/auth/verify/phone/securitycode", method: "POST", body: ["securityCode": ["code": code], "phoneNumber": ["id": number], "mode": "sms"])
+        let problem = serviceError(in: reply)
+        codeTrace?("texted code: HTTP \(status)\(problem.map { " " + $0.code } ?? "")")
+        if (200..<300).contains(status) { return true }
+        if let problem, problem.code != "-21669" { throw AppleAPIError.customError(code: Int(problem.code) ?? status, message: problem.message) }
+        return false
+    }
+
     public static func requestTrustedDeviceTwoFactorCode(
         dsid: String,
         idmsToken: String,
+        alreadySent: Bool = false,
+        textFirst: Bool = false,
         anisetteData: AnisetteData,
         verificationHandler: @escaping (@escaping (String?) -> Void) async -> Void
     ) async throws {
-        let requestURL = URL(string: "https://gsa.apple.com/auth/verify/trusteddevice")!
         let verifyURL = URL(string: "https://gsa.apple.com/grandslam/GsService2/validate")!
         
-        let request = makeTwoFactorCodeRequest(
-            url: requestURL,
-            dsid: dsid,
-            idmsToken: idmsToken,
-            anisetteData: anisetteData
-        )
-        
-        let _ = try? await AppleAPI.shared.session.data(for: request)
-        
+        pendingTwoFactor = (dsid, idmsToken, anisetteData)
+        smsNumber = nil; trustedNumbers = []
+        defer { pendingTwoFactor = nil; smsNumber = nil }
+        codeTrace?(textFirst ? "Apple wants a code by text message" : alreadySent ? "Apple wants a code and says it sent one" : "Apple wants a code from a device")
+        await loadTrustedNumbers()
+        // "Already sent" codes often don't show up, so ask in every case. When Apple refuses, a text message is left.
+        if textFirst { _ = await sendCodeBySMS() }
+        else if await pushTrustedDeviceCode() == false {
+            let refusal = lastCodeDelivery
+            if await !textCode(to: trustedNumbers.first?.id ?? 1, mayRetry: true), alreadySent {
+                lastCodeDelivery = "Enter the code Apple shows on your devices. " + refusal
+            }
+        }
         
         let verificationCode = try await withCheckedThrowingContinuation { continuation in
             Task {
@@ -405,6 +553,8 @@ public final class Authentication {
         guard let code = verificationCode else {
             throw AppleAPIError.requiresTwoFactorAuthentication
         }
+        // A code from a device may be entered after asking for a text message, so that is checked below too.
+        if let number = smsNumber, try await acceptsTextedCode(code, number: number) { return }
         
         var verifyRequest = makeTwoFactorCodeRequest(
             url: verifyURL,
@@ -424,6 +574,7 @@ public final class Authentication {
         }
         
         let errorCode = responseDictionary["ec"] as? Int ?? 0
+        codeTrace?("device code: \(errorCode)")
         guard errorCode == 0 else {
             switch errorCode {
             case -21669:
@@ -445,74 +596,6 @@ public final class Authentication {
         anisetteData: AnisetteData,
         verificationHandler: @escaping (@escaping (String?) -> Void) async -> Void
     ) async throws {
-        let requestURL = URL(string: "https://gsa.apple.com/auth/verify/phone/put?mode=sms")!
-        let verifyURL = URL(string: "https://gsa.apple.com/auth/verify/phone/securitycode?referrer=/auth/verify/phone/put")!
-        
-        var request = makeTwoFactorCodeRequest(
-            url: requestURL,
-            dsid: dsid,
-            idmsToken: idmsToken,
-            anisetteData: anisetteData
-        )
-        request.httpMethod = "POST"
-        
-        let bodyXML = [
-            "serverInfo": [
-                "phoneNumber.id": "1"
-            ]
-        ] as [String: Any]
-        
-        let bodyData = try PropertyListSerialization.data(
-            fromPropertyList: bodyXML,
-            format: .xml,
-            options: 0
-        )
-        request.httpBody = bodyData
-        
-        let _ = try? await AppleAPI.shared.session.data(for: request)
-        
-        let verificationCode = try await withCheckedThrowingContinuation { continuation in
-            Task {
-                await verificationHandler { code in
-                    continuation.resume(returning: code)
-                }
-            }
-        }
-        
-        guard let code = verificationCode else {
-            throw AppleAPIError.requiresTwoFactorAuthentication
-        }
-        
-        var verifyRequest = makeTwoFactorCodeRequest(
-            url: verifyURL,
-            dsid: dsid,
-            idmsToken: idmsToken,
-            anisetteData: anisetteData
-        )
-        verifyRequest.httpMethod = "POST"
-        
-        let verifyBodyXML = [
-            "securityCode.code": code,
-            "serverInfo": [
-                "mode": "sms",
-                "phoneNumber.id": "1"
-            ]
-        ] as [String: Any]
-        
-        let verifyBodyData = try PropertyListSerialization.data(
-            fromPropertyList: verifyBodyXML,
-            format: .xml,
-            options: 0
-        )
-        verifyRequest.httpBody = verifyBodyData
-        
-        let (_, response) = try await AppleAPI.shared.session.data(for: verifyRequest)
-        
-        guard let httpResponse = response as? HTTPURLResponse,
-              httpResponse.statusCode == 200,
-              httpResponse.allHeaderFields.keys.contains("X-Apple-PE-Token")
-        else {
-            throw AppleAPIError.incorrectVerificationCode
-        }
+        try await requestTrustedDeviceTwoFactorCode(dsid: dsid, idmsToken: idmsToken, textFirst: true, anisetteData: anisetteData, verificationHandler: verificationHandler)
     }
 }

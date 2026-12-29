@@ -47,16 +47,21 @@ import ImageIO
 
 extension LiveBoardHomeLayout.Widget.Kind {
     var title: String {
-        switch self { case .photo: return "Photos"; case .clock: return "Clock"; case .calendar: return "Calendar"; case .battery: return "Batteries" }
+        switch self { case .photo: return "Photos"; case .clock: return "Clock"; case .calendar: return "Calendar"; case .battery: return "Batteries"; case .playtime: return "Screen Time"
+        case .refresh: return "Refresh"; case .storage: return "Storage"; case .memory: return "Memory"; case .status: return "Strata Status"
+        case .recent: return "Recently Played"; case .favorites: return "Favorites"; case .surprise: return "Surprise Me"; case .streak: return "Streak" }
     }
     var symbol: String {
-        switch self { case .photo: return "photo.on.rectangle"; case .clock: return "clock"; case .calendar: return "calendar"; case .battery: return "battery.100percent" }
+        switch self { case .photo: return "photo.on.rectangle"; case .clock: return "clock"; case .calendar: return "calendar"; case .battery: return "battery.100percent"; case .playtime: return "chart.bar.fill"
+        case .refresh: return "arrow.triangle.2.circlepath"; case .storage: return "internaldrive"; case .memory: return "memorychip"; case .status: return "circle.grid.2x2.fill"
+        case .recent: return "clock.arrow.circlepath"; case .favorites: return "star.fill"; case .surprise: return "dice.fill"; case .streak: return "flame.fill" }
     }
 }
 
 struct LiveBoardHomeWidgetCard: View {
     let widget: LiveBoardHomeLayout.Widget
     var photo: UIImage?
+    var context = StrataWidgetContext()
     @State private var batteryLevel: Float = -1
     @State private var batteryCharging = false
     var body: some View {
@@ -96,8 +101,10 @@ struct LiveBoardHomeWidgetCard: View {
                             }
                             Spacer(minLength: 0)
                         }.padding(18)
-                    } else {
+                    } else if widget.kind == .battery {
                         battery
+                    } else {
+                        information
                     }
                 }
                 .frame(width: geometry.size.width, height: geometry.size.height)
@@ -110,8 +117,20 @@ struct LiveBoardHomeWidgetCard: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification)) { _ in refreshBattery() }
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in refreshBattery() }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: widget.kind.hasButtons ? .contain : .combine)
         .accessibilityLabel(widget.kind.title + " widget")
+    }
+    @ViewBuilder private var information: some View {
+        let small = widget.size == .small
+        switch widget.kind {
+        case .playtime: StrataPlaytimeWidget(small: small)
+        case .status: StrataStatusWidget(small: small, context: context)
+        case .recent: StrataAppsWidget(title: "Recently Played", symbol: "clock.arrow.circlepath", empty: "Apps you open appear here", apps: context.recent, small: small, context: context)
+        case .favorites: StrataAppsWidget(title: "Favorites", symbol: "star.fill", empty: "Star an app to see it here", apps: context.favorites, small: small, context: context)
+        case .surprise: StrataSurpriseWidget(small: small)
+        case .streak: StrataStreakWidget(small: small)
+        default: StrataFactWidget(kind: widget.kind, small: small, context: context)
+        }
     }
     private func analogClock(_ date: Date) -> some View {
         let components = Calendar.current.dateComponents([.hour, .minute], from: date)

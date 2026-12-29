@@ -11,6 +11,7 @@ import SwiftUI
 struct LCTabView: View {
     @ObservedObject private var refreshReminder = StrataAutoRefresh.shared
     @State private var refreshSetup = false
+    @State private var welcome = !StrataWelcomeState.completed
     @State var errorShow = false
     @State var crashReportShow = false
     @State var errorInfo = ""
@@ -26,10 +27,12 @@ struct LCTabView: View {
     var body: some View {
         LiveBoardRootView()
         .alert("Refresh Strata", isPresented: $refreshReminder.showReminder) {
-            Button("Refresh") { refreshReminder.launchRefreshShortcut() }
+            Button("Refresh") { refreshReminder.refreshFromReminder() }
             Button("Later", role: .cancel) { refreshReminder.snooze() }
         } message: { Text(refreshReminder.reminderMessage) }
         .sheet(isPresented: $refreshSetup) { NavigationView { StrataAutoRefreshSettings().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { refreshSetup = false } } } } }
+        .fullScreenCover(isPresented: $welcome) { StrataWelcomeView { welcome = false } }
+        .onReceive(NotificationCenter.default.publisher(for: .strataOpenWelcome)) { _ in DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { welcome = true } }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("StrataOpenRefreshSetup"))) { _ in DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { refreshSetup = true } }
         .downloadAlert(helper: downloadHelper)
         .environmentObject(downloadHelper)

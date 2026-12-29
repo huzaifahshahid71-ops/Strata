@@ -8,7 +8,7 @@ struct LiveBoardHomeLayout: Codable, Equatable {
         var apps: [String]
     }
     struct Widget: Codable, Identifiable, Equatable {
-        enum Kind: String, Codable, CaseIterable { case photo, clock, calendar, battery }
+        enum Kind: String, Codable, CaseIterable { case photo, clock, calendar, battery, playtime, refresh, storage, memory, status, recent, favorites, surprise, streak }
         enum Size: String, Codable, CaseIterable {
             case small, medium
             var columns: Int { self == .small ? 2 : 4 }
@@ -34,6 +34,13 @@ struct LiveBoardHomeLayout: Codable, Equatable {
         }
     }
     static let capacity = 24
+    /// Copies of Strata share their settings but not their apps, so each one keeps its own arrangement. The first keeps the original name.
+    static func storageKey(scheme: String?) -> String {
+        guard let scheme = scheme?.lowercased(), !scheme.isEmpty, scheme != "livecontainer" else { return "LiveBoardHomeLayout" }
+        return "LiveBoardHomeLayout." + scheme
+    }
+    /// Apps the Dock holds: 4 on iPhone, more on iPad.
+    static var dockLimit = 4
     var initialized = false
     var pages: [[String?]] = [Array(repeating: nil, count: capacity)]
     var dock: [String] = []
@@ -83,7 +90,7 @@ struct LiveBoardHomeLayout: Codable, Equatable {
         let known = Set(keys)
         var seen = Set<String>()
         hidden = hidden.filter { known.contains($0) && seen.insert($0).inserted }
-        dock = Array(dock.filter { known.contains($0) && seen.insert($0).inserted }.prefix(4))
+        dock = Array(dock.filter { known.contains($0) && seen.insert($0).inserted }.prefix(Self.dockLimit))
         for index in folders.indices { folders[index].apps = folders[index].apps.filter { known.contains($0) && seen.insert($0).inserted } }
         folders.removeAll { $0.apps.isEmpty }
         var unique = Set<String>()
@@ -109,6 +116,11 @@ struct LiveBoardHomeLayout: Codable, Equatable {
         for (key, p) in pending { place(key, on: p) }
         for key in keys where !seen.contains(key) { place(key, on: max(0, pages.count - 1)) }
         for id in folders.map(\.id) + widgets.map(\.id) where !seen.contains(id) { place(id, on: 0) }
+    }
+    /// Pages with nothing on them.
+    mutating func removeEmptyPages() {
+        let kept = pages.filter { $0.contains { $0 != nil } }
+        pages = kept.isEmpty ? [Array(repeating: nil, count: Self.capacity)] : kept
     }
     mutating func removePlacement(_ key: String) {
         for p in pages.indices { for s in pages[p].indices where pages[p][s] == key { pages[p][s] = nil } }
@@ -168,7 +180,7 @@ struct LiveBoardHomeLayout: Codable, Equatable {
     }
     mutating func hide(_ key: String) { removePlacement(key); hidden.append(key) }
     mutating func putInDock(_ key: String) {
-        guard dock.count < 4, !key.hasPrefix("folder:"), !key.hasPrefix("widget:") else { return }
+        guard dock.count < Self.dockLimit, !key.hasPrefix("folder:"), !key.hasPrefix("widget:") else { return }
         removePlacement(key); dock.append(key)
     }
     mutating func put(_ key: String, in folderID: String) {

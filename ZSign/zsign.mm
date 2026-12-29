@@ -15,6 +15,9 @@
 #include <openssl/ssl.h>
 #include <openssl/err.h>
 #include <openssl/asn1.h>
+#include <openssl/pkcs12.h>
+#include <openssl/provider.h>
+#include <openssl/rsa.h>
 #include "timer.h"
 #include "common/log.h"
 #include "Utils.hpp"
@@ -322,6 +325,85 @@ int checkCert(NSData *key,
     }
     NSString* teamId = [NSString stringWithUTF8String:zSignAsset.m_strTeamId.c_str()];
     return teamId;
+}
+
+static NSData *StrataBIOData(BIO *bio) {
+    char *bytes = NULL;
+    long length = BIO_get_mem_data(bio, &bytes);
+    return length > 0 ? [NSData dataWithBytes:bytes length:(NSUInteger)length] : nil;
+}
+
++ (NSDictionary<NSString *, NSData *> *)strataCertificateRequestNamed:(NSString *)name {
+    EVP_PKEY *key = EVP_RSA_gen(2048);
+    X509_REQ *request = X509_REQ_new();
+    BIO *requestBIO = BIO_new(BIO_s_mem()), *keyBIO = BIO_new(BIO_s_mem());
+    NSDictionary *result = nil;
+    if (key && request && requestBIO && keyBIO) {
+        X509_NAME *subject = X509_REQ_get_subject_name(request);
+        const unsigned char *common = (const unsigned char *)name.UTF8String;
+        if (X509_REQ_set_version(request, 0) &&
+            X509_NAME_add_entry_by_txt(subject, "C", MBSTRING_ASC, (const unsigned char *)"US", -1, -1, 0) &&
+            X509_NAME_add_entry_by_txt(subject, "O", MBSTRING_UTF8, common, -1, -1, 0) &&
+            X509_NAME_add_entry_by_txt(subject, "CN", MBSTRING_UTF8, common, -1, -1, 0) &&
+            X509_REQ_set_pubkey(request, key) && X509_REQ_sign(request, key, EVP_sha256()) > 0 &&
+            PEM_write_bio_X509_REQ(requestBIO, request) &&
+            PEM_write_bio_PrivateKey(keyBIO, key, NULL, NULL, 0, NULL, NULL)) {
+            NSData *csr = StrataBIOData(requestBIO), *pem = StrataBIOData(keyBIO);
+            if (csr && pem) result = @{@"request": csr, @"key": pem};
+        }
+    }
+    BIO_free(requestBIO); BIO_free(keyBIO); X509_REQ_free(request); EVP_PKEY_free(key);
+    return result;
+}
+
++ (NSData *)strataP12WithCertificate:(NSData *)der privateKey:(NSData *)pem password:(NSString *)password name:(NSString *)name {
+    const unsigned char *bytes = (const unsigned char *)der.bytes;
+    X509 *certificate = d2i_X509(NULL, &bytes, (long)der.length);
+    BIO *keyBIO = BIO_new_mem_buf(pem.bytes, (int)pem.length);
+    EVP_PKEY *key = keyBIO ? PEM_read_bio_PrivateKey(keyBIO, NULL, NULL, NULL) : NULL;
+    PKCS12 *p12 = NULL;
+    NSData *result = nil;
+    if (certificate && key && X509_check_private_key(certificate, key)) {
+        // 3DES and a SHA-1 MAC: what every Apple PKCS#12 importer reads.
+        p12 = PKCS12_create(password.UTF8String, name.UTF8String, key, certificate, NULL,
+                            NID_pbe_WithSHA1And3_Key_TripleDES_CBC, NID_pbe_WithSHA1And3_Key_TripleDES_CBC, 2048, -1, 0);
+        if (p12 && PKCS12_set_mac(p12, password.UTF8String, -1, NULL, 0, 2048, EVP_sha1())) {
+            BIO *out = BIO_new(BIO_s_mem());
+            if (out && i2d_PKCS12_bio(out, p12)) result = StrataBIOData(out);
+            BIO_free(out);
+        }
+    }
+    ERR_clear_error();
+    PKCS12_free(p12); EVP_PKEY_free(key); BIO_free(keyBIO); X509_free(certificate);
+    return result;
+}
+
+// SecPKCS12Import can't decode some AES .p12 variants (errSecDecode) that OpenSSL reads, so installers' files are rewritten.
++ (NSData *)strataAppleReadableP12:(NSData *)data password:(NSString *)password name:(NSString *)name {
+    const unsigned char *bytes = (const unsigned char *)data.bytes;
+    OSSL_PROVIDER_load(NULL, "legacy");
+    OSSL_PROVIDER_load(NULL, "default");
+    PKCS12 *p12 = d2i_PKCS12(NULL, &bytes, (long)data.length);
+    EVP_PKEY *key = NULL;
+    X509 *certificate = NULL;
+    STACK_OF(X509) *others = NULL;
+    NSData *result = nil;
+    if (p12 && PKCS12_parse(p12, password.UTF8String, &key, &certificate, &others) && key) {
+        X509 *match = certificate;   // borrowed
+        for (int i = 0; !match && i < sk_X509_num(others); i++) {
+            if (X509_check_private_key(sk_X509_value(others, i), key)) match = sk_X509_value(others, i);
+        }
+        unsigned char *der = NULL;
+        int length = match ? i2d_X509(match, &der) : 0;
+        BIO *keyBIO = BIO_new(BIO_s_mem());
+        if (length > 0 && keyBIO && PEM_write_bio_PrivateKey(keyBIO, key, NULL, NULL, 0, NULL, NULL)) {
+            result = [self strataP12WithCertificate:[NSData dataWithBytes:der length:(NSUInteger)length] privateKey:StrataBIOData(keyBIO) password:password name:name];
+        }
+        OPENSSL_free(der); BIO_free(keyBIO);
+    }
+    ERR_clear_error();
+    sk_X509_pop_free(others, X509_free); X509_free(certificate); EVP_PKEY_free(key); PKCS12_free(p12);
+    return result;
 }
 
 + (int)checkCert:(NSData *)cert pass:(NSString *)pass completionHandler:(void(^)(int status, NSDate* expirationDate, NSString* organizationalUnitName, NSString *error))completionHandler {

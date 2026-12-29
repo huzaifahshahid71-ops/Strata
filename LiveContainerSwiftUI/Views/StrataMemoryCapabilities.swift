@@ -32,7 +32,7 @@ import StosSign_Anisette
     func signIn(server: String, signingTeam: String, hostID: String, guestID: String) {
         guard !busy else { return }
         guard let url = URL(string: server), url.scheme == "https", url.host != nil, url.user == nil, url.password == nil else {
-            status = "Enter the HTTPS anisette server you use with SideStore."; return
+            status = "Enter an HTTPS anisette server, or keep the one that was filled in."; return
         }
         guard !appleID.isEmpty, !password.isEmpty, !signingTeam.isEmpty, !hostID.isEmpty, !guestID.isEmpty else {
             status = "Enter your signing Apple ID and password. This installation must have a valid signing team."; return
@@ -71,7 +71,7 @@ import StosSign_Anisette
                 if selectedHost.isEmpty { missing.append("Strata: " + hostID) }
                 if selectedGuest.isEmpty { missing.append("Guest process: " + guestID) }
                 if registered.isEmpty {
-                    status = "Apple returned no registered App IDs for this signing team. Check SideStore's Apple ID and team. Refreshing cannot fix an account mismatch."
+                    status = "Apple returned no registered App IDs for this signing team. Check that this is the Apple ID Strata was installed with. Refreshing cannot fix an account mismatch."
                 } else if missing.isEmpty {
                     status = "Matching registrations found. Review both selections before applying."
                 } else {
@@ -135,6 +135,9 @@ struct StrataMemorySettings: View {
     }
     var body: some View {
         Form {
+            Section {
+                NavigationLink { StrataRAMTestView() } label: { Label("Test max RAM", systemImage: "gauge.with.dots.needle.67percent") }
+            } footer: { Text("Measures how much memory an app can really use here, with and without the memory helper.") }
             Section("Installed memory permissions") {
                 Label(snapshot["hostMemory"] as? Bool == true ? "Strata: extra memory allowed" : "Strata: standard memory permission", systemImage: "memorychip")
                 Label(snapshot["guestMemory"] as? Bool == true ? "Guest process: extra memory requested in signature" : "Guest process: standard memory signature", systemImage: "app.connected.to.app.below.fill")
@@ -171,7 +174,7 @@ struct StrataMemorySettings: View {
             }
             Section {
                 if !capability.signedIn {
-                    TextField("SideStore anisette server (HTTPS)", text: $server).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                    TextField("Anisette server (HTTPS)", text: $server).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
                     TextField("Signing Apple ID", text: $capability.appleID).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.emailAddress)
                     SecureField("Password", text: $capability.password)
                     Button("Sign in to Apple") { capability.signIn(server: server, signingTeam: signingTeam, hostID: hostIdentity, guestID: guestIdentity) }.disabled(capability.busy)
@@ -190,7 +193,7 @@ struct StrataMemorySettings: View {
                             Text(registration.name + " — " + registration.bundleIdentifier).tag(registration.identifier)
                         }
                     }
-                    Text("Select only the Strata and LiveProcess IDs belonging to your SideStore installation. If SideStore uses one shared registration for both, select it in both fields. No IDs are created or changed until you tap Apply.").font(.footnote).foregroundStyle(.secondary)
+                    Text("Select only the Strata and LiveProcess IDs belonging to this installation. If one registration is shared by both, select it in both fields. No IDs are created or changed until you tap Apply.").font(.footnote).foregroundStyle(.secondary)
                     Button("Apply extra memory to selected registrations") { capability.apply() }.disabled(!capability.canApply)
                     Button("Apply RAM bypass (experimental)") { capability.apply(bypass: true) }.disabled(!capability.canApply)
                     Text("RAM bypass adds Apple's Increased Debugging Memory Limit. It only raises the limit while a debugger is attached, so use it with Launch with JIT; ordinary launches stay at the regular extra-memory limit. Apple may refuse it for some accounts. iOS still decides the final amount.").font(.footnote).foregroundStyle(.secondary)
@@ -199,7 +202,7 @@ struct StrataMemorySettings: View {
                 if capability.busy { ProgressView("Working…"); Button("Cancel") { capability.cancel() } }
                 if !capability.status.isEmpty { Text(capability.status).font(.footnote).textSelection(.enabled) }
             } header: { Text("Enable extra memory") } footer: {
-                Text("Use the same Apple ID and trusted anisette server as SideStore. Credentials stay in memory for this session. After applying, reinstall through SideStore and keep all extensions. iOS decides the memory available on your device.")
+                Text("Use the Apple ID Strata was installed with. Credentials stay in memory for this session. After applying, install Strata again with iloader and Keep All Extensions. iOS decides the memory available on your device.")
             }
         }
         .navigationTitle("Memory").navigationBarTitleDisplayMode(.inline)
@@ -209,6 +212,6 @@ struct StrataMemorySettings: View {
             TextField("6-digit code", text: $capability.code).keyboardType(.numberPad)
             Button("Continue") { capability.submitCode() }
             Button("Cancel", role: .cancel) { capability.cancel() }
-        } message: { Text("Enter the verification code Apple sent to your trusted device.") }
+        } message: { Text(Authentication.lastCodeDelivery.isEmpty ? "Enter the code Apple sent you." : Authentication.lastCodeDelivery) }
     }
 }
