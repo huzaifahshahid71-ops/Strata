@@ -503,7 +503,7 @@ extension StrataAppleAccount {
         }
     }
     /// The Shortcut's first step: everything that needs the internet, and the rest too when that already works.
-    /// `completion(outcome, message)`, outcome DONE, MOBILE (mobile data has to be off for the second step) or FAILED.
+    /// `completion(outcome, message)`, outcome DONE, MOBILE (mobile data has to be off for the second step), WAIT (for Wi-Fi) or FAILED.
     @objc(prepareWithCompletion:)
     static func prepare(completion: @escaping (String, String) -> Void) {
         if prepared == nil && preparing == nil {
@@ -520,6 +520,7 @@ extension StrataAppleAccount {
                     result = ("DONE", message)
                 }
                 catch let error as StrataMobileDataError { result = ("MOBILE", error.localizedDescription) }
+                catch let error as StrataWaitsForWiFi { result = ("WAIT", error.localizedDescription) }
                 catch { StrataAutoRefresh.shared.schedule(); result = ("FAILED", error.localizedDescription) }
                 if background != .invalid { UIApplication.shared.endBackgroundTask(background) }
                 guard preparing == id else { return }   // given up on in the meantime

@@ -51,9 +51,10 @@ enum StrataRefreshPolicy {
     static func installStep(mobileOnly: Bool, tunnelAnswers: Bool) -> Step {
         mobileOnly ? .needsMobileDataOff : tunnelAnswers ? .install : .needsVPN
     }
+    static let preparedLasts: TimeInterval = 12 * 3_600
     /// A prepared refresh is only for the installed copy of Strata it was made for, and only while it is recent.
     static func preparedIsUsable(made: Date, expires: Date, folder: String, installedFolder: String, installedExpiry: Date?, now: Date) -> Bool {
         let age = now.timeIntervalSince(made)
-        return folder == installedFolder && age >= -300 && age < 12 * 3_600 && expires > now && expires >= (installedExpiry ?? .distantPast).addingTimeInterval(-60)   // Apple gives the same one again for half a day
+        return folder == installedFolder && age >= -300 && age < preparedLasts && expires > now && expires >= (installedExpiry ?? .distantPast).addingTimeInterval(-60)   // Apple gives the same one again for half a day
     }
 }

@@ -259,9 +259,9 @@ import UserNotifications
         reminderMessage = hours > 0 ? "Strata stops opening in about \(hours) hour\(hours == 1 ? "" : "s")." : "Strata's signature is about to expire."
         if !nativeReady { reminderMessage += " Sign in and pair once, then it refreshes itself." }
         else if cellularBlocked { reminderMessage += " Connect to Wi-Fi, or allow mobile data in Settings → Refresh." }
-        else if mobileOnly && StrataVPN.usesWireGuard { reminderMessage += " Connect to Wi-Fi and turn on WireGuard." }
+        else if mobileOnly && StrataVPN.usesWireGuard { reminderMessage += " Connect to Wi-Fi, then tap Refresh." }
         else if mobileOnly && !shortcutHandlesMobileData { reminderMessage += " Connect to Wi-Fi, or tap Refresh and turn mobile data off for a moment when Strata asks." }
-        else { reminderMessage += StrataVPN.usesWireGuard ? " Turn on WireGuard, then tap Refresh." : StrataVPN.usesLocalDevVPN ? " Refresh connects LocalDevVPN and does the rest." : " Set up the VPN in Settings → Refresh." }
+        else { reminderMessage += StrataVPN.usesWireGuard ? (StrataVPN.canTurnOnWireGuard ? " Refresh connects WireGuard and does the rest." : " Turn on WireGuard, then tap Refresh.") : StrataVPN.usesLocalDevVPN ? " Refresh connects LocalDevVPN and does the rest." : " Set up the VPN in Settings → Refresh." }
         lastPrompt = Date(); showReminder = true
     }
     func snooze() { defaults.set(Date().addingTimeInterval(6 * 3600).timeIntervalSince1970, forKey: "StrataRefreshSnoozedUntil") }
@@ -312,8 +312,8 @@ import UserNotifications
         guard !cellularBlocked else { setStatus("Waiting for Wi-Fi. Allow mobile data below to refresh without it."); return }
         connectAndStart(interactive: true)
     }
-    /// Turns LocalDevVPN on first when it is off: its own link does that and comes straight back to Strata. WireGuard has
-    /// no such link, so there the refresh waits for a while until it was turned on.
+    /// Turns the VPN on first when it is off, and comes straight back: LocalDevVPN has a link for that, WireGuard needs the
+    /// Shortcut from Settings → Refresh → VPN. Without it the refresh waits for a while until WireGuard was turned on.
     private func connectAndStart(interactive: Bool) {
         Task { @MainActor in
             var on = Self.vpnConnected()
@@ -321,7 +321,11 @@ import UserNotifications
             if on { if !busy { start(interactive: interactive) }; return }
             if StrataVPN.usesWireGuard {
                 resume = (Date().addingTimeInterval(300), interactive)
-                setStatus("Turn on “Strata” in the WireGuard app, then come back. The refresh starts by itself.")
+                if StrataVPN.canTurnOnWireGuard {
+                    setStatus("Connecting WireGuard…")
+                    if await StrataVPN.turnOnWireGuard() { return }
+                }
+                setStatus("Turn on “Strata” in the WireGuard app, then come back. The refresh starts by itself. Under VPN below you can let Strata turn it on.")
                 return
             }
             setStatus("Connecting LocalDevVPN…")
@@ -333,6 +337,11 @@ import UserNotifications
                 return
             }
         }
+    }
+    /// The Shortcut that turns WireGuard on is gone or stopped with an error.
+    func vpnSwitchFailed() {
+        guard !busy else { return }
+        setStatus("The Shortcut “\(StrataVPN.switchName)” didn't work. Turn on “Strata” in the WireGuard app, or set the Shortcut up again under VPN.")
     }
     /// Back from the VPN app.
     private func finishConnecting(interactive: Bool) async {
@@ -474,11 +483,11 @@ struct StrataAutoRefreshSettings: View {
                     NavigationLink { StrataAppleAccountView() } label: { Label("Set up refresh: sign in and pair", systemImage: "person.crop.circle.badge.exclamationmark") }
                 }
                 if refresh.busy { Button("Cancel refresh", role: .cancel) { refresh.cancel(message: "Refresh cancelled.") } }
-            } footer: { Text(StrataVPN.usesWireGuard ? "Turn on “Strata” in WireGuard first, or leave it on." : StrataVPN.usesLocalDevVPN ? "Refresh now turns LocalDevVPN on by itself when it is off." : "Set up the VPN below first.") }
+            } footer: { Text(StrataVPN.usesWireGuard ? (StrataVPN.canTurnOnWireGuard ? "Refresh now turns WireGuard on by itself when it is off." : "Turn on “Strata” in WireGuard first, or let Strata do it: see VPN below.") : StrataVPN.usesLocalDevVPN ? "Refresh now turns LocalDevVPN on by itself when it is off." : "Set up the VPN below first.") }
             Section {
                 StrataRefreshChecklist { setup = true }
             } header: { Text("Set up once") } footer: {
-                Text("With all of these done there is nothing left to do. The daily automation matters most: it refreshes Strata even if you never open it" + (!StrataVPN.usesLocalDevVPN ? "." : ", with the VPN off and on mobile data."))
+                Text("With all of these done there is nothing left to do. The daily automation matters most: it refreshes Strata even if you never open it" + (StrataVPN.usesLocalDevVPN ? ", with the VPN off and on mobile data." : StrataVPN.usesWireGuard ? ", with the VPN off. After a day on mobile data it finishes when the iPhone joins Wi-Fi." : "."))
             }
             Section {
                 Toggle("Refresh automatically", isOn: $enabled).accessibilityIdentifier("refresh.automatic")
@@ -488,7 +497,7 @@ struct StrataAutoRefreshSettings: View {
                 Toggle("Use mobile data too", isOn: $cellular)
                 Toggle("Remind me before Strata expires", isOn: $reminders).accessibilityIdentifier("refresh.reminders")
             } header: { Text("Options") } footer: {
-                Text("A refresh uses little data. iOS usually accepts the new signature only while mobile data is off for a few seconds: the automation does that by itself, otherwise Strata asks you or finishes on the next Wi-Fi.\n\nReminders come 2 days, 1 day and 3 hours before Strata expires, and only if refreshing didn't work by then.")
+                Text("A refresh uses little data. " + (StrataVPN.usesWireGuard ? "On mobile data Strata gets the new signature ready and gives it to iOS on the next Wi-Fi." : "iOS usually accepts the new signature only while mobile data is off for a few seconds: the automation does that by itself, otherwise Strata asks you or finishes on the next Wi-Fi.") + "\n\nReminders come 2 days, 1 day and 3 hours before Strata expires, and only if refreshing didn't work by then.")
             }
         }
         .navigationTitle("Refresh").navigationBarTitleDisplayMode(.inline)

@@ -5,6 +5,11 @@ struct StrataMobileDataError: LocalizedError {
     var errorDescription: String? { "Almost done: Apple's new signature is ready. Now turn mobile data off for a few seconds and leave \(StrataVPN.name) on. Strata finishes by itself, then turn mobile data on again. Wi-Fi works too." }
 }
 
+/// The same with WireGuard, where turning mobile data off doesn't help: without any connection WireGuard pauses.
+struct StrataWaitsForWiFi: LocalizedError {
+    var errorDescription: String? { "Almost done: Apple's new signature is ready. Strata finishes on the next Wi-Fi." }
+}
+
 /// New profiles that Strata got from Apple but hasn't given to iOS yet. Getting them needs the internet; installing them
 /// needs only the VPN. Keeping them lets a refresh finish later, with mobile data off, without asking Apple again.
 struct StrataPreparedRefresh: Codable {
@@ -24,9 +29,12 @@ struct StrataPreparedRefresh: Codable {
             try FileManager.default.createDirectory(at: Self.file.deletingLastPathComponent(), withIntermediateDirectories: true)
             // Background refreshes read it while the iPhone is locked.
             try PropertyListEncoder().encode(self).write(to: Self.file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            // Tells the Shortcut, which may start in the next minutes when the iPhone joins Wi-Fi.
+            LCUtils.appGroupUserDefault.set(made.addingTimeInterval(StrataRefreshPolicy.preparedLasts).timeIntervalSince1970, forKey: Self.pendingKey)
         } catch { NSLog("[Strata refresh] The new profiles couldn't be kept for later: %@", error.localizedDescription) }
     }
-    static func forget() { try? FileManager.default.removeItem(at: file) }
+    static func forget() { try? FileManager.default.removeItem(at: file); LCUtils.appGroupUserDefault.removeObject(forKey: pendingKey) }
+    private static let pendingKey = "StrataPreparedRefreshUntil"   // also read by StrataShortcutRefresh
 }
 
 extension StrataAppleAccount {
@@ -42,8 +50,7 @@ extension StrataAppleAccount {
         try Task.checkCancellation()
         switch StrataRefreshPolicy.installStep(mobileOnly: mobileOnly, tunnelAnswers: answers) {
         case .needsMobileDataOff where StrataVPN.usesWireGuard:
-            // Without any connection WireGuard pauses, so turning mobile data off doesn't help.
-            throw StrataAddonError("Almost done: Apple's new signature is ready. Strata finishes by itself on Wi-Fi, with WireGuard on.")
+            throw StrataWaitsForWiFi()
         case .needsMobileDataOff: throw StrataMobileDataError()
         case .needsVPN: throw StrataAddonError("Apple's new signature is ready, but \(StrataVPN.name) isn't connected. Connect it; Strata then finishes by itself.")
         case .install: break

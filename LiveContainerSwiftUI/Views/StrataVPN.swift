@@ -54,6 +54,37 @@ enum StrataVPN: String, CaseIterable {
     /// Before anything that needs the tunnel. Costs nothing when it already runs or isn't used.
     static func ready() { StrataLoopback.shared.start(LCUtils.appGroupUserDefault) }
 
+    // MARK: Turning WireGuard on
+
+    /// WireGuard has no link that turns it on, but iOS has a Shortcuts action that does. A Shortcut with only that action
+    /// is all Strata needs; it comes back here by itself.
+    static let switchName = "Strata VPN"
+    private static let switchKey = "StrataWireGuardSwitchWorks", linkHost = "strata-vpn"
+    /// The Shortcut has worked before.
+    static var canTurnOnWireGuard: Bool { LCUtils.appGroupUserDefault.bool(forKey: switchKey) }
+    @MainActor @discardableResult static func turnOnWireGuard() async -> Bool {
+        let back = (LCUtils.appUrlScheme() ?? "livecontainer") + "://" + linkHost
+        var link = URLComponents(string: "shortcuts://x-callback-url/run-shortcut")!
+        link.queryItems = [URLQueryItem(name: "name", value: switchName), URLQueryItem(name: "x-success", value: back + "?result=on"),
+                           URLQueryItem(name: "x-cancel", value: back + "?result=cancelled"), URLQueryItem(name: "x-error", value: back + "?result=failed")]
+        return await UIApplication.shared.open(link.url!)
+    }
+    /// Shortcuts opened Strata again. Returns false for any other link.
+    @MainActor static func returned(with url: URL) -> Bool {
+        guard url.host?.lowercased() == linkHost else { return false }
+        switch URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "result" })?.value {
+        case "on": LCUtils.appGroupUserDefault.set(true, forKey: switchKey); switchFailed = false
+        case "failed":
+            LCUtils.appGroupUserDefault.removeObject(forKey: switchKey); switchFailed = true
+            StrataAutoRefresh.shared.vpnSwitchFailed()
+        default: break
+        }
+        NotificationCenter.default.post(name: switchChanged, object: nil)
+        return true
+    }
+    @MainActor private(set) static var switchFailed = false
+    static let switchChanged = Notification.Name("StrataVPNSwitchChanged")
+
     /// The file that adds the tunnel to WireGuard, which names it after the file.
     static func configurationFile() throws -> URL {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("WireGuard", isDirectory: true)
@@ -72,6 +103,8 @@ struct StrataVPNSetupView: View {
     @State private var sharing = false
     @State private var localDevInstalled = false
     @State private var state = Connection.checking
+    @State private var canTurnOn = false
+    @State private var switchFailed = false
     private enum Connection { case checking, off, otherTunnel, noAnswer, on }
     var body: some View {
         Form {
@@ -88,10 +121,11 @@ struct StrataVPNSetupView: View {
             if vpn == .wireGuard { wireGuard } else { localDev }
         }
         .navigationTitle("VPN").navigationBarTitleDisplayMode(.inline)
+        .onReceive(NotificationCenter.default.publisher(for: StrataVPN.switchChanged)) { _ in canTurnOn = StrataVPN.canTurnOnWireGuard; switchFailed = StrataVPN.switchFailed }
         .onChange(of: vpn) { value in if value != StrataVPN.current { state = .checking }; StrataVPN.choose(value); makeFile() }
         .task {
             localDevInstalled = StrataVPN.localDevInstalled
-            vpn = StrataVPN.current
+            vpn = StrataVPN.current; canTurnOn = StrataVPN.canTurnOnWireGuard
             StrataVPN.choose(vpn); makeFile()
             while !Task.isCancelled { await check(); try? await Task.sleep(nanoseconds: 1_500_000_000) }
         }
@@ -111,7 +145,19 @@ struct StrataVPNSetupView: View {
         Section {
             Text("In WireGuard, turn on “Strata” and come back. The circle above turns green.")
         } header: { Text("3. Turn it on") } footer: {
-            Text("You can leave it on: only Strata's own connection goes through it, the internet doesn't. To have iOS turn it on by itself, tap “Strata” in WireGuard, then Edit, and turn on Wi-Fi under On-Demand Activation.\n\nRefreshing through WireGuard needs Wi-Fi, because WireGuard pauses while mobile data is off. On mobile data Strata prepares the refresh and finishes it on the next Wi-Fi.\n\nDeleted and reinstalled Strata? Remove the old tunnel in WireGuard and add it again.")
+            Text("You can leave it on: only Strata's own connection goes through it, the internet doesn't.\n\nDeleted and reinstalled Strata? Remove the old tunnel in WireGuard and add it again.")
+        }
+        Section {
+            if canTurnOn { Label { Text("Strata can turn WireGuard on") } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.green) } }
+            else {
+                Text("In Shortcuts, tap +\(StrataVPNAutomationGuide.builtIn ? ", then Edit," : "") and add the action “Set VPN”. Choose Connect and “Strata”. Name the Shortcut exactly “\(StrataVPN.switchName)”.")
+                Button { UIPasteboard.general.string = StrataVPN.switchName } label: { Label("Copy the name", systemImage: "doc.on.doc") }
+                Link(destination: URL(string: "shortcuts://create-shortcut")!) { Label("Open Shortcuts", systemImage: "arrow.up.forward.app") }
+            }
+            Button { Task { await StrataVPN.turnOnWireGuard() } } label: { Label(canTurnOn ? "Turn on WireGuard" : "Try it", systemImage: "power") }.accessibilityIdentifier("vpn.turnOn")
+            if switchFailed { Text("That didn't work. Check that the Shortcut is named exactly “\(StrataVPN.switchName)” and that “Strata” is chosen in it.").font(.footnote).foregroundStyle(.orange).accessibilityIdentifier("vpn.failed") }
+        } header: { Text("4. Let Strata turn it on") } footer: {
+            Text("WireGuard can't be turned on by other apps, but a Shortcut can do it. After this, Refresh now connects WireGuard by itself.\n\nOn mobile data, iOS only accepts a refresh while mobile data is off for a moment, and WireGuard pauses then. So Strata gets everything ready and finishes on the next Wi-Fi. A hotspot from another device works too.")
         }
     }
     @ViewBuilder private var localDev: some View {

@@ -110,7 +110,7 @@ struct StrataWelcomeView: View {
                 Toggle("Refresh automatically", isOn: $autoRefresh).accessibilityIdentifier("welcome.autoRefresh")
                     .onChange(of: autoRefresh) { _ in StrataAutoRefresh.shared.settingsChanged() }
             } footer: {
-                Text("A free Apple account signs apps for 7 days. Strata renews that by itself, on Wi-Fi and on mobile data. It takes a few seconds and keeps your apps and data.")
+                Text("A free Apple account signs apps for 7 days. Strata renews that by itself. It takes a few seconds and keeps your apps and data.")
             }
             Section {
                 StrataRefreshChecklist { showAutomation = true }

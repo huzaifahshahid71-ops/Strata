@@ -18,6 +18,7 @@ private enum StrataShortcutRefreshState {
             success: d.object(forKey: "StrataRefreshLastSuccess") as? Date,
             attempt: d.object(forKey: "StrataRefreshLastAttempt") as? Date,
             nextDue: d.object(forKey: "StrataRefreshNextDue") as? Date,
+            preparedUntil: d.double(forKey: "StrataPreparedRefreshUntil"),
             requestedUntil: d.double(forKey: "StrataRefreshRequestedUntil"),
             runningUntil: max(d.double(forKey: "StrataShortcutRefreshRunningUntil"), d.double(forKey: "StrataNativeRefreshRunningUntil")), now: now)
     }
@@ -145,8 +146,10 @@ public struct StrataRefreshTextGateIntent: AppIntent {
         let d = StrataShortcutRefreshState.defaults
         StrataShortcutRefreshState.noteAutomation()
         // Nothing to connect for while an added app has Strata's place, or before the one-time setup.
-        let now = Date(), unlocked = UIApplication.shared.isProtectedDataAvailable
-        StrataShortcutNotice.begin(byHand: unlocked)
+        let now = Date()
+        let byHand = StrataAutomationPolicy.byHand(unlocked: UIApplication.shared.isProtectedDataAvailable, wireGuard: d.string(forKey: "StrataVPNApp") == "WireGuard",
+                                                   requestedUntil: d.double(forKey: "StrataRefreshRequestedUntil"), now: now)
+        StrataShortcutNotice.begin(byHand: byHand)
         func skip(_ reason: String) -> String {
             StrataNativeRefreshLink.log("shortcut: skipped, " + reason)
             StrataShortcutNotice.show("Strata wasn't refreshed", reason.prefix(1).uppercased() + reason.dropFirst() + ".")
@@ -154,7 +157,7 @@ public struct StrataRefreshTextGateIntent: AppIntent {
         }
         guard StrataNativeRefreshLink.isAvailable() else { return .result(value: skip("an added app is open in Strata, go back to Strata's Home first")) }
         guard StrataNativeRefreshLink.isReady() else { return .result(value: skip("sign in and pair under Settings › Apple Account & Signing in Strata first")) }
-        switch StrataAutomationPolicy.start(due: StrataShortcutRefreshState.due(), unlocked: unlocked, success: d.object(forKey: "StrataRefreshLastSuccess") as? Date,
+        switch StrataAutomationPolicy.start(due: StrataShortcutRefreshState.due(), unlocked: byHand, success: d.object(forKey: "StrataRefreshLastSuccess") as? Date,
                                             runningUntil: max(d.double(forKey: "StrataShortcutRefreshRunningUntil"), d.double(forKey: "StrataNativeRefreshRunningUntil")), now: now) {
         case .run: d.set(now.timeIntervalSince1970 + 120, forKey: "StrataRefreshRequestedUntil")   // so that the next steps agree
         case .fresh: return .result(value: skip("it was refreshed less than 6 hours ago"))
@@ -229,7 +232,7 @@ public struct StrataPrepareRefreshIntent: AppIntent {
             return .result(value: "MOBILE")
         }
         d.removeObject(forKey: "StrataShortcutRefreshRunningUntil"); d.removeObject(forKey: "StrataRefreshRequestedUntil")
-        StrataShortcutNotice.show(outcome == "DONE" ? "Strata is refreshed" : "Strata wasn't refreshed", message)
+        StrataShortcutNotice.show(outcome == "DONE" ? "Strata is refreshed" : outcome == "WAIT" ? "Strata waits for Wi-Fi" : "Strata wasn't refreshed", message)
         return .result(value: outcome == "DONE" ? "DONE" : "STOP")
     }
 }

@@ -113,6 +113,7 @@ struct LCTabView: View {
             guard let host = url.host?.lowercased() else {
                 return
             }
+            if StrataVPN.returned(with: url) { return }
             
             switch host {
             case "livecontainer-launch", "install", "open-web-page", "open-url":

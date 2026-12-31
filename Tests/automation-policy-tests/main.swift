@@ -16,4 +16,11 @@ func start(_ due: Bool, _ unlocked: Bool, _ success: Date?, _ until: TimeInterva
 assert(start(true, false, now) == .run && start(false, true, nil) == .run && start(false, true, now.addingTimeInterval(-7 * 3600)) == .run)
 assert(start(false, false, now.addingTimeInterval(-86400)) == .notDue && start(false, true, now.addingTimeInterval(-3600)) == .fresh)
 assert(start(false, true, nil, now.timeIntervalSince1970 + 5) == .busy)
+// A prepared refresh is finished on the next Wi-Fi, however recent the last attempt was, but never twice at once or when turned off.
+let soon = now.timeIntervalSince1970 + 60, tomorrow = now.addingTimeInterval(86400)
+func prepared(_ until: TimeInterval, enabled: Bool = true, running: TimeInterval = 0) -> Bool { StrataAutomationPolicy.due(enabled: enabled, days: 3, success: now, attempt: now.addingTimeInterval(-20), nextDue: tomorrow, preparedUntil: until, runningUntil: running, now: now) }
+assert(prepared(soon) && !prepared(0) && !prepared(now.timeIntervalSince1970 - 1) && !prepared(soon, enabled: false) && !prepared(soon, running: soon))
+// Joining Wi-Fi with an unlocked iPhone isn't "by hand" with WireGuard; LocalDevVPN is as before.
+assert(!StrataAutomationPolicy.byHand(unlocked: true, wireGuard: true, requestedUntil: 0, now: now) && StrataAutomationPolicy.byHand(unlocked: false, wireGuard: true, requestedUntil: soon, now: now))
+assert(StrataAutomationPolicy.byHand(unlocked: true, wireGuard: false, requestedUntil: 0, now: now) && !StrataAutomationPolicy.byHand(unlocked: false, wireGuard: false, requestedUntil: soon, now: now))
 print("Automation policy passed: 1–5 days, disabled/not due/retry/active refresh, cleanup guards including suspended live JIT owner")

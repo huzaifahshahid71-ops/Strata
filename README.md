@@ -1,4 +1,4 @@
-# Strata 5.0.1
+# Strata 5.0.2
 
 A customizable launcher for iPhone and iPad, built on [LiveContainer](https://github.com/LiveContainer/LiveContainer). It runs the apps and games you add inside one app, with nine interfaces, and it signs and refreshes itself.
 
@@ -7,6 +7,14 @@ A customizable launcher for iPhone and iPad, built on [LiveContainer](https://gi
 ## Interfaces
 
 iOS Home, Cinematic, Big Picture, Switchboard, Shelf, Arcade, Cover Flow, Wheel and Theater. All of them work with touch, and the landscape ones with controllers. Categories, artwork and hidden apps are shared between them.
+
+## What's new in 5.0.2
+
+- Strata can turn WireGuard on by itself, and so can the daily refresh.
+- With WireGuard, a refresh that starts on mobile data finishes when you join Wi-Fi.
+- The setup guide fits iOS 27.
+
+More in [docs/Strata-5.0.2.md](docs/Strata-5.0.2.md).
 
 ## What's new in 5.0.1
 
@@ -35,7 +43,7 @@ On iOS 27, Strata and the apps you open can fill a display connected by cable or
 
 ## Install
 
-Get **Strata-5.0.1.ipa** from [Releases](https://github.com/huzaifahshahid71-ops/Strata/releases/latest). It needs signing with your own Apple ID, for example with [iloader](https://github.com/nab138/iloader) or SideStore.
+Get **Strata-5.0.2.ipa** from [Releases](https://github.com/huzaifahshahid71-ops/Strata/releases/latest). It needs signing with your own Apple ID, for example with [iloader](https://github.com/nab138/iloader) or SideStore.
 
 If you already have Strata, install it **as an update** with the same Apple ID and choose **Keep All Extensions**. Don't delete the old one: your apps and data are inside it.
 
@@ -43,7 +51,7 @@ Then open Strata and follow the setup:
 
 1. Sign in with your Apple ID.
 2. Pair.
-3. Set up the VPN. **Already have LocalDevVPN? Keep using it.** Otherwise get the free [WireGuard](https://apps.apple.com/app/wireguard/id1441195209) app; Strata adds its own tunnel to it. WireGuard refreshes on Wi-Fi only, LocalDevVPN on mobile data too.
+3. Set up the VPN. **Already have LocalDevVPN? Keep using it.** Otherwise get the free [WireGuard](https://apps.apple.com/app/wireguard/id1441195209) app; Strata adds its own tunnel to it. WireGuard finishes a refresh on Wi-Fi only, LocalDevVPN on mobile data too.
 
 A free Apple ID signs for 7 days at a time; Strata refreshes itself before that. On iOS 26 and earlier, make a pairing file on a computer and import it in Settings → Pairing File.
 
