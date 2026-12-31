@@ -59,7 +59,7 @@ private enum StrataShortcutRefreshState {
 @available(iOS 17, *)
 public struct StrataRefreshDueIntent: AppIntent {
     public static var title: LocalizedStringResource = "Is Strata Refresh Due?"
-    public static var description = IntentDescription("Checks the enabled 1–5 day schedule before your Shortcut connects LocalDevVPN.")
+    public static var description = IntentDescription("Checks the enabled 1–5 day schedule before your Shortcut connects the VPN.")
     public static var openAppWhenRun = false
     public init() {}
     public func perform() async throws -> some IntentResult & ReturnsValue<Bool> {
@@ -73,7 +73,7 @@ public struct StrataRefreshDueIntent: AppIntent {
 @available(iOS 17, *)
 public struct StrataScheduledRefreshIntent: AppIntent {
     public static var title: LocalizedStringResource = "Run Strata Scheduled Refresh"
-    public static var description = IntentDescription("Refreshes Strata and waits for it to finish. Returns result text instead of throwing a signing error, so your Shortcut can run its VPN cleanup step. Connect LocalDevVPN first.")
+    public static var description = IntentDescription("Refreshes Strata and waits for it to finish. Returns result text instead of throwing a signing error, so your Shortcut can run its VPN cleanup step. Connect the VPN first.")
     public static var openAppWhenRun = false
     public init() {}
     @MainActor public func perform() async throws -> some IntentResult & ReturnsValue<String> {
@@ -205,7 +205,7 @@ private enum StrataMobileDataNotice {
 @available(iOS 17, *)
 public struct StrataPrepareRefreshIntent: AppIntent {
     public static var title: LocalizedStringResource = "Get Strata Refresh Ready"
-    public static var description = IntentDescription("Gets Strata's new signature from Apple and installs it when iOS lets it. Returns DONE, STOP, MORE (run this action again), or MOBILE: then turn mobile data off, run Finish Strata Refresh, and turn mobile data on again. Connect LocalDevVPN first.")
+    public static var description = IntentDescription("Gets Strata's new signature from Apple and installs it when iOS lets it. Returns DONE, STOP, MORE (run this action again), or MOBILE: then turn mobile data off, run Finish Strata Refresh, and turn mobile data on again. Connect the VPN first.")
     public static var openAppWhenRun = false
     public init() {}
     @MainActor public func perform() async throws -> some IntentResult & ReturnsValue<String> {

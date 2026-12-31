@@ -96,7 +96,7 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
         [strataHostHelper beginExtensionRequestWithInputItems:@[item] completion:^(NSUUID *requestID) {}];
         record(@"Waiting for debugger on the cold-start host process.", NO);
         NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + 12;
-        NSString *failure = @"HostJIT attachment timed out. Prepare the device with LocalDevVPN connected, then retry or disable HostJIT for this guest.";
+        NSString *failure = @"HostJIT attachment timed out. Prepare the device with the VPN connected, then retry or disable HostJIT for this guest.";
         while (NSProcessInfo.processInfo.systemUptime < deadline) {
             unsigned int codeFlags = 0;
             if (csops(getpid(), 0, &codeFlags, sizeof(codeFlags)) == 0 && (codeFlags & CS_DEBUGGED)) {

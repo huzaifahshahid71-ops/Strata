@@ -7,7 +7,7 @@ Strata now stands on its own: it signs in, refreshes and updates itself. SideSto
 1. Download `Strata-5.0.ipa` and install it with the tool you already use, such as SideStore or iloader. It needs signing with your own Apple ID.
 2. **Already have Strata? Install it as an update** with the same Apple ID, and choose **Keep All Extensions**. Don't delete the old one: your apps and data are inside it. Back up anything important first.
 3. If the installation seems stuck, go to the Home Screen and wait about 30 seconds.
-4. Open Strata and follow the setup: sign in, pair, and connect the LocalDevVPN app once.
+4. Open Strata and follow the setup: sign in, pair, and connect the LocalDevVPN app once. It's no longer in the App Store: without it, use 5.0.1 or later with WireGuard.
 
 - **Home Screen apps that Strata's built-in SideStore refreshed** aren't taken over. Install them again in Settings → Home Screen Apps, or they expire.
 - **iOS 26 and earlier:** Strata can't pair by itself there. Make a pairing file on a computer and import it in Settings → Pairing File.

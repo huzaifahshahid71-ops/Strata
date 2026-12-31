@@ -87,7 +87,7 @@ struct StrataGuestDetail: View {
             }
             Section("Experimental execution") {
                 Toggle("HostJIT-InProcess", isOn: hostEnabled)
-                Text("Applies to Launch with JIT using the built-in provider. Prepare device first with LocalDevVPN connected. Host startup has a 12-second attachment deadline. Disable this to return to guest-extension JIT. Multitask always uses the existing extension path.").font(.caption).foregroundStyle(.secondary)
+                Text("Applies to Launch with JIT using the built-in provider. Prepare device first with \(StrataVPN.name) connected. Host startup has a 12-second attachment deadline. Disable this to return to guest-extension JIT. Multitask always uses the existing extension path.").font(.caption).foregroundStyle(.secondary)
             }
             Section("Data containers") {
                 ForEach(app.uiContainers, id: \.self) { container in

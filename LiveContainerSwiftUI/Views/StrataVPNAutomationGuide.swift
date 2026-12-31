@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Adds the Shortcut that refreshes Strata on its own: it connects LocalDevVPN, and on mobile data turns that off for
+/// Adds the Shortcut that refreshes Strata on its own: it connects the VPN, and on mobile data turns that off for
 /// the few seconds iOS needs.
 struct StrataVPNAutomationGuide: View {
     let confirm: () -> Void
@@ -9,7 +9,7 @@ struct StrataVPNAutomationGuide: View {
         NavigationView {
             Form {
                 Section {
-                    if #available(iOS 16, *), let url = premadeURL {
+                    if #available(iOS 16, *), !StrataVPN.usesWireGuard, let url = premadeURL {
                         ShareLink(item: url) { Label("Add “\(StrataAutoRefresh.shortcutName)”", systemImage: "plus.app") }.accessibilityIdentifier("vpn.setup.premade")
                         Text("Choose Shortcuts in the share sheet, then Add Shortcut.").font(.footnote).foregroundStyle(.secondary)
                     } else {
@@ -28,7 +28,7 @@ struct StrataVPNAutomationGuide: View {
                 } header: { Text("1. Add the Shortcut") }
                 Section {
                     Button { run() } label: { Label("Run it now", systemImage: "play.circle") }.accessibilityIdentifier("vpn.setup.run")
-                    Text("Allow everything it asks for, with Always Allow where offered. The automation can't ask while the iPhone is locked. Then do it once more with Wi-Fi off, so that it can also ask to change mobile data.").font(.footnote).foregroundStyle(.secondary)
+                    Text("Allow everything it asks for, with Always Allow where offered. The automation can't ask while the iPhone is locked." + (StrataVPN.usesWireGuard ? "" : " Then do it once more with Wi-Fi off, so that it can also ask to change mobile data.")).font(.footnote).foregroundStyle(.secondary)
                 } header: { Text("2. Run it once") }
                 Section {
                     Link(destination: URL(string: "shortcuts://create-automation")!) { Label("Open Shortcuts", systemImage: "arrow.up.forward.app") }
@@ -41,7 +41,7 @@ struct StrataVPNAutomationGuide: View {
                 }
                 Section { EmptyView()
                 } footer: {
-                    Text("The VPN is only turned off again if the Shortcut turned it on and no JIT app uses it. If something stops the Shortcut while mobile data is off, Strata reminds you to turn it on.")
+                    Text(StrataVPN.usesWireGuard ? "Leave “Strata” on in WireGuard, or turn on its On-Demand Activation for Wi-Fi: the Shortcut can't reach this iPhone without it. If the iPhone is on mobile data at that time, Strata finishes on the next Wi-Fi." : "The VPN is only turned off again if the Shortcut turned it on and no JIT app uses it. If something stops the Shortcut while mobile data is off, Strata reminds you to turn it on.")
                 }
             }
             .navigationTitle("Daily Automation").navigationBarTitleDisplayMode(.inline)
@@ -50,7 +50,15 @@ struct StrataVPNAutomationGuide: View {
         .navigationViewStyle(.stack)
     }
     private struct Step { let action: String; var note: String? = nil; var level = 0 }
-    private let recipe = [
+    private var recipe: [Step] { StrataVPN.usesWireGuard ? wireGuardRecipe : localDevRecipe }
+    /// WireGuard stays on, and it can't work while mobile data is off.
+    private let wireGuardRecipe = [
+        Step(action: "Strata Refresh Gate (Text)", note: "Search for “Strata” to find this and the other Strata actions."),
+        Step(action: "If", note: "Refresh Gate result · is · RUN"),
+        Step(action: "Get Strata Refresh Ready", note: "Add it three times in a row.", level: 1),
+        Step(action: "End If", note: "Delete the “Otherwise” that Shortcuts adds.")
+    ]
+    private let localDevRecipe = [
         Step(action: "Strata Refresh Gate (Text)", note: "Search for “Strata” to find this and the other Strata actions."),
         Step(action: "If", note: "Refresh Gate result · is · RUN"),
         Step(action: "LocalDevVPN: Enable", level: 1),

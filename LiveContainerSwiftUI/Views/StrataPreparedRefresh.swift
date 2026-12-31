@@ -2,11 +2,11 @@ import Foundation
 
 /// Mobile data is the only connection, and iOS doesn't accept the new profiles while it is on.
 struct StrataMobileDataError: LocalizedError {
-    var errorDescription: String? { "Almost done: Apple's new signature is ready. Now turn mobile data off for a few seconds and leave LocalDevVPN on. Strata finishes by itself, then turn mobile data on again. Wi-Fi works too." }
+    var errorDescription: String? { "Almost done: Apple's new signature is ready. Now turn mobile data off for a few seconds and leave \(StrataVPN.name) on. Strata finishes by itself, then turn mobile data on again. Wi-Fi works too." }
 }
 
 /// New profiles that Strata got from Apple but hasn't given to iOS yet. Getting them needs the internet; installing them
-/// needs only LocalDevVPN. Keeping them lets a refresh finish later, with mobile data off, without asking Apple again.
+/// needs only the VPN. Keeping them lets a refresh finish later, with mobile data off, without asking Apple again.
 struct StrataPreparedRefresh: Codable {
     let profiles: [Data], homeApps: [StrataHomeScreenApp], notes: [String]
     let expires: Date, made: Date, folder: String
@@ -30,19 +30,22 @@ struct StrataPreparedRefresh: Codable {
 }
 
 extension StrataAppleAccount {
-    /// Gives the prepared profiles to iOS through LocalDevVPN.
+    /// Gives the prepared profiles to iOS through the VPN.
     func installPrepared(_ prepared: StrataPreparedRefresh, tunnel: Tunnel, report: @escaping @MainActor (String, Double) -> Void) async throws -> String {
         let refresh = StrataAutoRefresh.shared
         await refresh.networkKnown()
-        report("Connecting through LocalDevVPN…", 0.3)
+        report("Connecting through \(StrataVPN.name)…", 0.3)
         let mobileOnly = refresh.mobileOnly
         // The VPN may still be starting.
         let answers = mobileOnly ? false : await StrataAutoRefresh.tunnelAnswers(within: 12)
         StrataRefreshLog.add("install: mobile data only \(mobileOnly), tunnel answers \(answers)")
         try Task.checkCancellation()
         switch StrataRefreshPolicy.installStep(mobileOnly: mobileOnly, tunnelAnswers: answers) {
+        case .needsMobileDataOff where StrataVPN.usesWireGuard:
+            // Without any connection WireGuard pauses, so turning mobile data off doesn't help.
+            throw StrataAddonError("Almost done: Apple's new signature is ready. Strata finishes by itself on Wi-Fi, with WireGuard on.")
         case .needsMobileDataOff: throw StrataMobileDataError()
-        case .needsVPN: throw StrataAddonError("Apple's new signature is ready, but LocalDevVPN isn't connected. Connect it; Strata then finishes by itself.")
+        case .needsVPN: throw StrataAddonError("Apple's new signature is ready, but \(StrataVPN.name) isn't connected. Connect it; Strata then finishes by itself.")
         case .install: break
         }
         let data = prepared.profiles, uuids = data.compactMap { StrataProfile(data: $0)?.uuid }

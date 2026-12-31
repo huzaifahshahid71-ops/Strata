@@ -156,7 +156,7 @@ enum StrataThisDevice {
             return [id]
         }
         if !installed.isEmpty, installed.count <= 10, profile?.applicationIdentifier.hasPrefix(team + ".") == true { return installed.sorted() }
-        throw StrataAddonError("This Apple ID doesn't know this iPhone yet. Connect LocalDevVPN and try again, so that Strata can register it.")
+        throw StrataAddonError("This Apple ID doesn't know this iPhone yet. Connect \(StrataVPN.name) and try again, so that Strata can register it.")
     }
 }
 
@@ -246,13 +246,14 @@ extension StrataAppleAccount {
 
     // MARK: Refresh
 
-    /// How to reach this iPhone's own services through LocalDevVPN.
+    /// How to reach this iPhone's own services through the VPN.
     struct Tunnel {
         let pairing: String, address: String, port: UInt16
         @MainActor static func configured() throws -> Tunnel {
             let pairing = LiveBoardBuiltInJIT.pairingURL.path
             guard FileManager.default.fileExists(atPath: pairing) else { throw StrataAddonError("Make a pairing file first: Apple Account & Signing → Pairing file.") }
             let defaults = LCUtils.appGroupUserDefault
+            StrataVPN.ready()
             return Tunnel(pairing: pairing, address: defaults.string(forKey: "StrataJITDeviceAddress") ?? "10.7.0.1",
                           port: UInt16(defaults.string(forKey: "StrataJITRemotePairPort") ?? "") ?? 49152)
         }
@@ -361,7 +362,7 @@ extension StrataAppleAccount {
         guard let identity = pending ?? StrataIdentity.current().flatMap({ plan.covers($0) ? $0 : nil }) else {
             throw StrataAddonError("The certificate Strata is signed with isn't valid any more, and this iPhone has no other one. Tap Create a certificate, then refresh again.")
         }
-        guard !StrataAutoRefresh.shared.mobileOnly else { throw StrataAddonError("Strata has to be signed again completely this time, which needs Wi-Fi. Connect to Wi-Fi with LocalDevVPN on, then refresh again.") }
+        guard !StrataAutoRefresh.shared.mobileOnly else { throw StrataAddonError("Strata has to be signed again completely this time, which needs Wi-Fi. Connect to Wi-Fi with \(StrataVPN.name) on, then refresh again.") }
         _ = await renewHomeScreenApps(plan: plan, tunnel: tunnel) { report($0, 0.25) }   // Strata closes at the end of this
         report("Signing a copy of Strata on this iPhone…", 0.3)
         let work = FileManager.default.temporaryDirectory.appendingPathComponent("StrataRefresh", isDirectory: true)

@@ -49,6 +49,9 @@ enum StrataJITWorker {
                 guard octets.count == 4, octets.allSatisfy({ UInt8($0) != nil }), let endpointPort = UInt16(exactly: port), endpointPort > 0 else {
                     throw NSError(domain: "StrataJIT", code: 5, userInfo: [NSLocalizedDescriptionKey: "Invalid device endpoint."])
                 }
+                // Strata can be closed or asleep by now, so the tunnel may need its other end here.
+                StrataLoopback.shared.start(UserDefaults(suiteName: group))
+                defer { StrataLoopback.shared.stop() }
                 let config = StikJIT.Configuration(deviceAddress: address, rsdPort: endpointPort)
                 report("Connecting to device at \(address):\(endpointPort)…")
                 let readiness = StikJIT.prepareDevice(pairingFile: pairing, paths: paths, configuration: config) { stage in

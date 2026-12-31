@@ -3,7 +3,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 /// Strata's own refresh, without SideStore: re-sign a copy of Strata with fresh profiles, then install it as an
-/// upgrade through the remote-pairing tunnel (LocalDevVPN) using AFC and installation_proxy from idevice.
+/// upgrade through the remote-pairing tunnel (WireGuard or LocalDevVPN) using AFC and installation_proxy from idevice.
 @interface StrataSelfRefresh : NSObject
 /// Bundle identifiers of Strata and each extension, keyed by the bundle's path relative to Strata.app ("" = Strata).
 + (NSDictionary<NSString *, NSString *> *)bundleIdentifiersInApp:(NSURL *)app;
@@ -30,7 +30,7 @@ applicationIdentifier:(NSString *)applicationIdentifier work:(NSURL *)work error
 /// Strata keeps running until the new profiles expire. Fails unless every profile is found on the device afterwards.
 + (BOOL)installProfiles:(NSArray<NSData *> *)profiles uuids:(NSArray<NSString *> *)uuids pairingFile:(NSString *)pairingPath
                 address:(NSString *)address port:(uint16_t)port progress:(void (^)(double fraction, NSString *step))progress error:(NSError **)error;
-/// This iPhone's identifier (UDID), which Apple needs to register it. Asks the iPhone itself through LocalDevVPN.
+/// This iPhone's identifier (UDID), which Apple needs to register it. Asks the iPhone itself through the VPN.
 + (nullable NSString *)deviceIdentifierWithPairingFile:(NSString *)pairingPath address:(NSString *)address port:(uint16_t)port error:(NSError **)error
     NS_SWIFT_NAME(deviceIdentifier(pairingFile:address:port:));
 /// Uploads and installs the IPA. `replacingStrata`: as an upgrade of Strata, which closes when iOS replaces it.

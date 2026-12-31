@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 import StosSign_API
 import StosSign_Common
 
-// Installing from this iPhone, through LocalDevVPN, with the signed-in Apple account:
+// Installing from this iPhone, through the VPN, with the signed-in Apple account:
 // a newer Strata over this one, and other apps on the Home Screen.
 
 /// What an .ipa holds, read before anything is unpacked.
@@ -79,7 +79,7 @@ extension StrataAppleAccount {
             guard package.isStrata else { throw StrataAddonError("This isn't a Strata package.") }
             try package.checkSpace()
             let tunnel = try Tunnel.configured()
-            guard await StrataAutoRefresh.tunnelReachable() else { throw StrataAddonError("Connect LocalDevVPN first.") }
+            guard await StrataAutoRefresh.tunnelReachable() else { throw StrataAddonError("Connect \(StrataVPN.name) first.") }
             let plan = try await planRenewal { self.progress($0, $1) }
             guard let identity = [StrataIdentity.pending(), StrataIdentity.current()].compactMap({ $0 }).first(where: plan.covers) else {
                 throw StrataAddonError("There is no valid certificate on this iPhone to sign the update with. Tap Create a certificate in Apple Account & Signing, then try again.")
@@ -119,7 +119,7 @@ extension StrataAppleAccount {
             }
             try package.checkSpace()
             let tunnel = try Tunnel.configured()
-            guard await StrataAutoRefresh.tunnelReachable() else { throw StrataAddonError("Connect LocalDevVPN first.") }
+            guard await StrataAutoRefresh.tunnelReachable() else { throw StrataAddonError("Connect \(StrataVPN.name) first.") }
             guard let identity = StrataIdentity.current(), let certificate = identity.certificate else {
                 throw StrataAddonError("There is no certificate to sign apps with yet. See Apple Account & Signing.")
             }
@@ -236,7 +236,7 @@ extension StrataAppleAccount {
             watch = Task { @MainActor in
                 while (try? await Task.sleep(nanoseconds: 1_000_000_000)) != nil {
                     let quiet = Int(Date().timeIntervalSince(news))
-                    if quiet >= 300 { finish(.failure(StrataAddonError("iOS hasn't answered for 5 minutes, so the installation isn't confirmed. Check LocalDevVPN and try again."))); return }
+                    if quiet >= 300 { finish(.failure(StrataAddonError("iOS hasn't answered for 5 minutes, so the installation isn't confirmed. Check \(StrataVPN.name) and try again."))); return }
                     if quiet >= 5, !replacingStrata { report("\(step) Waiting for iOS (\(quiet) s)", fraction) }
                 }
             }
@@ -271,7 +271,7 @@ extension StrataAppleAccount {
         }
         return (renewed, problems)
     }
-    /// The part that needs LocalDevVPN.
+    /// The part that needs the VPN.
     func installHomeScreenProfiles(_ prepared: [StrataHomeScreenApp], tunnel: Tunnel) async -> [String] {
         // One removed from the list in the meantime stays removed.
         let store = StrataHomeScreenApps.shared, renewed = prepared.filter { app in store.apps.contains { $0.id == app.id } }
@@ -322,7 +322,7 @@ struct StrataUpdateView: View {
                 }
                 Button { choosing = true } label: { Label("Choose a Strata package…", systemImage: "folder") }.accessibilityIdentifier("update.choose")
             } header: { Text("Install a version") } footer: {
-                Text("Strata signs the package with your Apple account and installs it over itself, so no computer is needed. Connect LocalDevVPN first. Your apps, data and settings stay. At the end Strata goes to the Home Screen, because iOS can't replace it while it is open; wait about 30 seconds, then open it again. Packages in Strata's own folder in Files are listed here.")
+                Text("Strata signs the package with your Apple account and installs it over itself, so no computer is needed. Connect \(StrataVPN.name) first. Your apps, data and settings stay. At the end Strata goes to the Home Screen, because iOS can't replace it while it is open; wait about 30 seconds, then open it again. Packages in Strata's own folder in Files are listed here.")
             }
             if !(message.isEmpty && result.isEmpty), !account.refreshing { Section { Text(message.isEmpty ? result : message).font(.footnote).textSelection(.enabled).accessibilityIdentifier("update.status") } header: { Text(message.isEmpty ? "Last update" : "Status") } }
         }
@@ -381,7 +381,7 @@ struct StrataHomeScreenAppsView: View {
                         .disabled(!StrataAutoRefresh.shared.nativeReady).accessibilityIdentifier("homeapps.install")
                 }
             } header: { Text("Install an app") } footer: {
-                Text("The app gets its own icon and runs directly in iOS, without Strata. Connect LocalDevVPN first. With a free Apple account iOS allows three such apps at a time, Strata included, and Apple registers at most 10 new apps in 7 days. Apps you add inside Strata have no such limit. Features that need Apple's approval, like notifications from a server or iCloud, don't work in apps signed this way.")
+                Text("The app gets its own icon and runs directly in iOS, without Strata. Connect \(StrataVPN.name) first. With a free Apple account iOS allows three such apps at a time, Strata included, and Apple registers at most 10 new apps in 7 days. Apps you add inside Strata have no such limit. Features that need Apple's approval, like notifications from a server or iCloud, don't work in apps signed this way.")
             }
             if !message.isEmpty, !account.refreshing { Section { Text(message).font(.footnote).textSelection(.enabled).accessibilityIdentifier("homeapps.status") } }
             if !store.apps.isEmpty {

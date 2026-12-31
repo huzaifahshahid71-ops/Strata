@@ -31,7 +31,7 @@ import StosSign_Anisette
 
     func signIn(server: String, signingTeam: String, hostID: String, guestID: String) {
         guard !busy else { return }
-        guard let url = URL(string: server), url.scheme == "https", url.host != nil, url.user == nil, url.password == nil else {
+        guard let url = StrataAnisette.address(server) else {
             status = "Enter an HTTPS anisette server, or keep the one that was filled in."; return
         }
         guard !appleID.isEmpty, !password.isEmpty, !signingTeam.isEmpty, !hostID.isEmpty, !guestID.isEmpty else {

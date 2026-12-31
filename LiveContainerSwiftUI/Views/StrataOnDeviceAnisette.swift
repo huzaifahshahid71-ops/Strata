@@ -13,12 +13,18 @@ enum StrataOnDeviceAnisette {
     // It also never answers a registration from a Mac that calls itself current (tested 29 Dec 2026), but does this one.
     static let clientInfo = "<MacBookPro13,3> <Mac OS X;10.12.6;16G29> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
     private static let firstClientInfo = "<Mac14,15> <Mac OS X;27.0.1;26A434> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
-    private static let userAgent = "akd/1.0 CFNetwork/811.5.4 Darwin/16.7.0"
-    private static let serial = "C02000000000", version = 2
+    static let userAgent = "akd/1.0 CFNetwork/811.5.4 Darwin/16.7.0"
+    static let serial = "C02000000000"
+    private static let version = 2
 
     struct Machine: Codable {
         let deviceID: String, hardware: Data, state: Data, routing: String
         var version: Int? = nil   // none: registered before December 2026
+        var identity: [String]? = nil   // what it was registered as, when that isn't the default: computer, serial number, user agent
+        var registeredAs: StrataAnisetteIdentity {
+            guard let identity, identity.count == 3 else { return .standard }
+            return StrataAnisetteIdentity(clientInfo: identity[0], serial: identity[1], userAgent: identity[2])
+        }
         /// What a Mac sends as its local user, derived from the device ID.
         static func localUser(_ deviceID: String) -> String { Data(deviceID.utf8).base64EncodedString() }
     }
@@ -50,21 +56,23 @@ enum StrataOnDeviceAnisette {
     /// A saved sign-in belongs to the machine it was made with, so only a new sign-in replaces an old identity.
     static func fetch(newSignIn: Bool, report: (String) -> Void) async throws -> AnisetteData {
         let machine: Machine
-        if let known = try saved(), !newSignIn || (known.version ?? 1) >= version { machine = known } else {
+        let wanted = StrataAnisetteIdentity.current
+        if let known = try saved(), !newSignIn || ((known.version ?? 1) >= version && known.registeredAs == wanted && !StrataAnisetteIdentity.renew) { machine = known } else {
             report("Setting up sign-in on this iPhone…")
-            machine = try await register()
+            machine = try await register(as: wanted)
             try save(machine)
+            StrataAnisetteIdentity.renew = false
         }
         let now = Date(), current = (machine.version ?? 1) >= version
         let proof = try AppleDeviceProof(state: machine.state, hardware: machine.hardware, date: now)
         guard let routing = UInt64(machine.routing) else { throw StrataAddonError("The saved sign-in identity is damaged.") }
         return AnisetteData(machineID: proof.machineID, oneTimePassword: proof.oneTimePassword, localUserID: Machine.localUser(machine.deviceID), routingInfo: routing,
-                            deviceUniqueIdentifier: machine.deviceID, deviceSerialNumber: current ? serial : "0", deviceDescription: current ? clientInfo : firstClientInfo, date: now, locale: .current, timeZone: .current)
+                            deviceUniqueIdentifier: machine.deviceID, deviceSerialNumber: current ? machine.registeredAs.serial : "0", deviceDescription: current ? machine.registeredAs.clientInfo : firstClientInfo, date: now, locale: .current, timeZone: .current)
     }
 
     // MARK: Registration
 
-    private static func register() async throws -> Machine {
+    private static func register(as identity: StrataAnisetteIdentity) async throws -> Machine {
         let deviceID = UUID().uuidString.uppercased()
         var random = [UInt8](repeating: 0, count: 20)
         guard SecRandomCopyBytes(kSecRandomDefault, random.count, &random) == errSecSuccess else { throw StrataAddonError("This iPhone couldn't make random data.") }
@@ -72,16 +80,17 @@ enum StrataOnDeviceAnisette {
         let session = URLSession(configuration: .ephemeral)
         defer { session.finishTasksAndInvalidate() }
 
-        let lookup = try await send(URL(string: "https://gsa.apple.com/grandslam/GsService2/lookup")!, body: nil, deviceID: deviceID, session: session)
+        let lookup = try await send(URL(string: "https://gsa.apple.com/grandslam/GsService2/lookup")!, body: nil, deviceID: deviceID, identity: identity, session: session)
         guard let urls = lookup["urls"] as? [String: Any], let start = appleURL(urls["midStartProvisioning"]), let finish = appleURL(urls["midFinishProvisioning"]) else {
             throw StrataAddonError("Apple's list of sign-in services couldn't be read.")
         }
-        let started = try response(try await send(start, body: [:], deviceID: deviceID, session: session))
+        let started = try response(try await send(start, body: [:], deviceID: deviceID, identity: identity, session: session))
         let registration = try AppleDeviceRegistration(challenge: try field(started, "spim"), hardware: hardware, date: Date())
-        let finished = try response(try await send(finish, body: ["cpim": registration.request.base64EncodedString()], deviceID: deviceID, session: session))
+        let finished = try response(try await send(finish, body: ["cpim": registration.request.base64EncodedString()], deviceID: deviceID, identity: identity, session: session))
         guard let routing = finished["X-Apple-I-MD-RINFO"] as? String, UInt64(routing) != nil else { throw StrataAddonError("Apple's answer lacks routing data.") }
         let state = try registration.finish(withPTM: try field(finished, "ptm"), trustKey: try field(finished, "tk"))
-        return Machine(deviceID: deviceID, hardware: hardware, state: state, routing: routing, version: version)
+        return Machine(deviceID: deviceID, hardware: hardware, state: state, routing: routing, version: version,
+                       identity: identity == .standard ? nil : [identity.clientInfo, identity.serial, identity.userAgent])
     }
     private static func appleURL(_ value: Any?) -> URL? {
         guard let text = value as? String, let url = URL(string: text), url.scheme == "https", url.host?.hasSuffix(".apple.com") == true else { return nil }
@@ -98,11 +107,11 @@ enum StrataOnDeviceAnisette {
         guard code == 0 else { throw StrataAddonError("Apple refused to register this iPhone's sign-in identity: \(status["em"] as? String ?? "no reason given") (\(code))") }
         return inner
     }
-    private static func send(_ url: URL, body: [String: Any]?, deviceID: String, session: URLSession) async throws -> [String: Any] {
+    private static func send(_ url: URL, body: [String: Any]?, deviceID: String, identity: StrataAnisetteIdentity, session: URLSession) async throws -> [String: Any] {
         var request = URLRequest(url: url, timeoutInterval: 20)
         let time = ISO8601DateFormatter()   // UTC, no fractions
-        for (key, value) in ["User-Agent": userAgent, "X-MMe-Client-Info": clientInfo, "X-Mme-Device-Id": deviceID, "X-Apple-I-MD-LU": Machine.localUser(deviceID),
-                             "X-Apple-Client-App-Name": "Xcode", "X-Apple-I-Client-Bundle-Id": "com.apple.dt.Xcode", "X-Apple-I-SRL-NO": serial, "X-Apple-I-Client-Time": time.string(from: Date()), "X-Apple-I-TimeZone": "UTC", "X-Apple-Locale": "en_US",
+        for (key, value) in ["User-Agent": identity.userAgent, "X-MMe-Client-Info": identity.clientInfo, "X-Mme-Device-Id": deviceID, "X-Apple-I-MD-LU": Machine.localUser(deviceID),
+                             "X-Apple-Client-App-Name": "Xcode", "X-Apple-I-Client-Bundle-Id": "com.apple.dt.Xcode", "X-Apple-I-SRL-NO": identity.serial, "X-Apple-I-Client-Time": time.string(from: Date()), "X-Apple-I-TimeZone": "UTC", "X-Apple-Locale": "en_US",
                              "Content-Type": "application/x-www-form-urlencoded", "Accept": "*/*"] { request.setValue(value, forHTTPHeaderField: key) }
         if let body {
             request.httpMethod = "POST"

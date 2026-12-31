@@ -70,7 +70,7 @@ enum LiveBoardBuiltInJIT {
             if operation == "enable" { report("Guest startup acknowledged: PID \(pid). Waiting guest will enter its runtime after debugger attachment.") }
             helper = try LCUtils.strataStartJITHelper(["strataJIT": true, "group": group, "operation": operation, "token": token, "pid": pid, "pairing": data, "script": script ?? "", "deviceAddress": address, "remotePairPort": Int(port)])
             guard helper != nil else { report("JIT helper unavailable. Reinstall keeping app extensions."); return false }
-            report("Preparing device. Keep LocalDevVPN connected and Developer Mode enabled.")
+            report("Preparing device. Keep \(StrataVPN.name) connected and Developer Mode enabled.")
             var lastMessage = ""
             let started = Date()
             let deadline = started.addingTimeInterval(300)
@@ -113,7 +113,7 @@ enum LiveBoardBuiltInJIT {
                 }
                 try await Task.sleep(nanoseconds: 200_000_000)
             }
-            report("JIT timed out. Check LocalDevVPN, pairing and Wi-Fi, then retry.")
+            report("JIT timed out. Check \(StrataVPN.name), pairing and Wi-Fi, then retry.")
         } catch is CancellationError { report("JIT cancelled.") }
         catch { report(error.localizedDescription) }
         return false

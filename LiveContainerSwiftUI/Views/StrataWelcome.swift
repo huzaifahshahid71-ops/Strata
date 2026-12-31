@@ -6,7 +6,7 @@ extension Notification.Name {
 }
 
 /// First-run setup for Strata 5.0. Every step drives the real component that does the work
-/// (the Apple sign-in, LocalDevVPN, pairing, automatic refresh, the memory capability request).
+/// (the Apple sign-in, the VPN, pairing, automatic refresh, the memory capability request).
 /// Steps can be skipped and finished later from Settings → Run Setup Again.
 enum StrataWelcomeState {
     static let completedKey = "StrataWelcomeCompleted5"
@@ -131,7 +131,7 @@ struct StrataWelcomeView: View {
                 status(pairingFound, done: "Pairing file ready", todo: "No pairing file yet")
                 Button { showJIT = true } label: { Label(pairingFound ? "JIT settings" : "Other JIT options", systemImage: "bolt.fill") }.accessibilityIdentifier("welcome.jit")
             } header: { Text("Launch with JIT") } footer: {
-                Text("Emulators and some games need JIT. Strata enables it through LocalDevVPN with the pairing from the previous step. Skip this if you don't use JIT apps.")
+                Text("Emulators and some games need JIT. Strata enables it through \(StrataVPN.name) with the pairing from the previous step. Skip this if you don't use JIT apps.")
             }
         }
     }

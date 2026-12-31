@@ -265,7 +265,7 @@ static BOOL StrataOpenTunnel(NSString *pairingPath, NSString *address, uint16_t 
     if (StrataIdeviceFailed(rp_pairing_file_read(pairingPath.fileSystemRepresentation, &pairing), @"Reading the pairing file", error)) return NO;
     struct IdeviceFfiError *failure = tunnel_create_rppairing((const idevice_sockaddr *)&addr, sizeof(addr), "Strata", pairing, NULL, NULL, adapter, handshake);
     rp_pairing_file_free(pairing);
-    return !StrataIdeviceFailed(failure, @"Connecting to this iPhone (is LocalDevVPN connected?)", error);
+    return !StrataIdeviceFailed(failure, @"Connecting to this iPhone (is the VPN connected?)", error);
 }
 
 /// The UUIDs of the provisioning profiles installed on this iPhone, or nil when they can't be read.
@@ -296,7 +296,7 @@ static NSSet<NSString *> *StrataInstalledProfileUUIDs(struct MisagentClientHandl
     }
     struct AdapterHandle *adapter = NULL; struct RsdHandshakeHandle *handshake = NULL;
     struct MisagentClientHandle *client = NULL;
-    progress(0, @"Connecting through LocalDevVPN…");
+    progress(0, @"Connecting through the VPN…");
     if (!StrataOpenTunnel(pairingPath, address, port, &adapter, &handshake, error)) return NO;
     BOOL ok = NO;
     do {
@@ -349,7 +349,7 @@ static NSSet<NSString *> *StrataInstalledProfileUUIDs(struct MisagentClientHandl
 + (BOOL)installIPA:(NSURL *)ipa replacingStrata:(BOOL)replacingStrata pairingFile:(NSString *)pairingPath address:(NSString *)address port:(uint16_t)port
           progress:(void (^)(double, NSString *))progress error:(NSError **)error {
     struct AdapterHandle *adapter = NULL; struct RsdHandshakeHandle *handshake = NULL;
-    progress(0, @"Connecting through LocalDevVPN…");
+    progress(0, @"Connecting through the VPN…");
     if (!StrataOpenTunnel(pairingPath, address, port, &adapter, &handshake, error)) return NO;
 
     BOOL ok = NO;

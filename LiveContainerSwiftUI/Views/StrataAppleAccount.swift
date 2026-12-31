@@ -63,10 +63,11 @@ enum StrataAnisette {
     static let defaultServer = fallbacks[0]
     private static let service = "com.strata.anisette"
 
+    private static func account(_ server: URL) -> String { (server.host ?? "") + (server.port.map { ":\($0)" } ?? "") }
     /// The identity a server provisioned for this iPhone, kept so Apple keeps seeing the same "computer".
     /// One made before Apple's change of December 2026 (no version) only serves the saved sign-in it belongs to.
     static func saved(for server: URL, newSignIn: Bool) -> (identifier: String, adiPb: String)? {
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: server.host ?? "",
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account(server),
                                     kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
         var item: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data,
@@ -76,21 +77,24 @@ enum StrataAnisette {
     }
     static func save(identifier: String?, adiPb: String?, for server: URL) {
         guard let identifier, let adiPb, let data = try? JSONSerialization.data(withJSONObject: ["identifier": identifier, "adiPb": adiPb, "version": "2"]) else { return }
-        let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: server.host ?? ""]
+        let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account(server)]
         SecItemDelete(base as CFDictionary)
         var add = base; add[kSecValueData as String] = data; add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         SecItemAdd(add as CFDictionary, nil)
     }
     static func forget(_ server: URL) {
-        SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: server.host ?? ""] as CFDictionary)
+        SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account(server)] as CFDictionary)
     }
 
-    static var onDevice: Bool { LCUtils.appGroupUserDefault.object(forKey: "StrataOnDeviceSignIn") as? Bool ?? true }
+    static var onDevice: Bool { source != .server }
     /// The order for a new sign-in.
-    static func routes(server: String) -> [String] { (onDevice ? [StrataOnDeviceAnisette.route] : []) + [server] + fallbacks }
+    static func newRoutes() -> [String] {
+        if source == .iPhone { return [StrataOnDeviceAnisette.route] }
+        return (onDevice ? [StrataOnDeviceAnisette.route] : []) + [server] + (triesOthers ? fallbacks : [])
+    }
     /// The order for a saved sign-in: Apple knows it by the machine it was made with, so that one always comes first.
-    static func routes(savedRoute: String) -> [String] { savedRoute == StrataOnDeviceAnisette.route ? [savedRoute] : [savedRoute] + fallbacks }
-    static func name(_ route: String) -> String { route == StrataOnDeviceAnisette.route ? "this iPhone" : URL(string: route)?.host ?? route }
+    static func routes(savedRoute: String) -> [String] { savedRoute == StrataOnDeviceAnisette.route ? [savedRoute] : [savedRoute] + (triesOthers ? fallbacks : []) }
+    static func name(_ route: String) -> String { route == StrataOnDeviceAnisette.route ? "this iPhone" : URL(string: route).flatMap { url in url.host.map { $0 + (url.port.map { ":\($0)" } ?? "") } } ?? route }
 
     /// Whether Apple turned the machine away, not the account. Another route may work then.
     static func refusedMachine(_ error: Error) -> Bool {
@@ -120,7 +124,7 @@ enum StrataAnisette {
                     lastError = error; continue
                 }
             }
-            guard let url = URL(string: candidate), url.scheme == "https" else { continue }
+            guard let url = address(candidate) else { continue }
             report("Getting sign-in data from \(url.host ?? candidate)…")
             let saved = saved(for: url, newSignIn: newSignIn)
             do {
@@ -155,7 +159,7 @@ enum StrataAnisette {
             return "Apple can't sign this Apple ID in. Check that it is written correctly, and that it signs in at account.apple.com: it may be locked there. Then try once more."
         }
         if text.contains("-29003") || text.contains("environment mismatch") || text.contains("invalidEndProvisioningData") {
-            return "Apple rejected the sign-in data. Try again in a while, or turn “Make sign-in data on this iPhone” off under Advanced."
+            return "Apple rejected the sign-in data. Try again in a while, or choose another source under Sign-in data."
         }
         if text.contains("incorrectVerificationCode") { return "The verification code was wrong or expired. Sign in again." }
         return (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
@@ -193,7 +197,7 @@ enum StrataAnisette {
     private var onOwnRoute = true
     static var staySignedIn: Bool { LCUtils.appGroupUserDefault.object(forKey: "StrataStaySignedIn") as? Bool ?? true }
 
-    func signIn(server: String) {
+    func signIn() {
         guard !busy else { return }
         guard !appleID.isEmpty, !password.isEmpty else { status = "Enter your Apple ID and password."; return }
         busy = true; status = "Signing in…"
@@ -201,7 +205,7 @@ enum StrataAnisette {
         Task {
             defer { password = ""; code = ""; busy = false }
             do {
-                let (account, authenticated, used) = try await authenticate(email: email, password: secret, routes: StrataAnisette.routes(server: server))
+                let (account, authenticated, used) = try await authenticate(email: email, password: secret, routes: StrataAnisette.newRoutes())
                 let teams = try await AppleAPI.shared.fetchTeamsForAccount(account: account, session: authenticated)
                 let wanted = StrataInstallSigning.current.teamID
                 guard let chosen = teams.first(where: { $0.identifier == wanted }) ?? teams.first else {
@@ -238,7 +242,7 @@ enum StrataAnisette {
         } catch {
             StrataRefreshLog.add("sign-in: with data from \(StrataAnisette.name(used)): \(StrataAnisette.code(error))")
             let others = routes.filter { $0 != StrataOnDeviceAnisette.route }
-            guard used == StrataOnDeviceAnisette.route, !askedForCode, !others.isEmpty, StrataAnisette.refusedMachine(error) else { throw error }
+            guard used == StrataOnDeviceAnisette.route, !askedForCode, StrataAnisette.refusedMachine(error) else { throw error }
             NSLog("[Strata sign-in] Apple refused the on-device data: %@", "\(error)")
             // These mean the identity itself is no good; anything else may be a temporary refusal, so it is kept.
             let unusable = ["-20970", "-22410", "-29004", "-45061"].contains(where: "\(error)".contains)
@@ -249,6 +253,7 @@ enum StrataAnisette {
                 try await Task.sleep(nanoseconds: 2_000_000_000)
                 return try await authenticate(email: email, password: password, routes: routes, retried: true)
             }
+            guard !others.isEmpty else { throw error }
             status = "Trying a sign-in server instead…"
             try await Task.sleep(nanoseconds: 2_000_000_000)
             return try await authenticate(email: email, password: password, routes: others)
@@ -464,23 +469,17 @@ enum StrataAnisette {
 
 struct StrataSignInSection: View {
     @ObservedObject private var account = StrataAppleAccount.shared
-    @AppStorage("StrataAnisetteServer", store: LCUtils.appGroupUserDefault) private var server = StrataAnisette.defaultServer
     @AppStorage("StrataStaySignedIn", store: LCUtils.appGroupUserDefault) private var staySignedIn = true
-    @AppStorage("StrataOnDeviceSignIn", store: LCUtils.appGroupUserDefault) private var onDevice = true
     var body: some View {
         Section {
             TextField("Apple ID", text: $account.appleID).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.emailAddress).textContentType(.username)
                 .accessibilityIdentifier("account.appleID")
-            SecureField("Password", text: $account.password).textContentType(.password).submitLabel(.go).onSubmit { account.signIn(server: server) }
+            SecureField("Password", text: $account.password).textContentType(.password).submitLabel(.go).onSubmit { account.signIn() }
                 .accessibilityIdentifier("account.password")
             Toggle("Stay signed in for refreshes", isOn: $staySignedIn).onChange(of: staySignedIn) { on in if !on { StrataSavedSession.forget() } }
-            Button { account.signIn(server: server) } label: { HStack { Text("Sign In"); if account.busy { Spacer(); ProgressView() } } }
+            Button { account.signIn() } label: { HStack { Text("Sign In"); if account.busy { Spacer(); ProgressView() } } }
                 .disabled(account.busy || account.appleID.isEmpty || account.password.isEmpty).accessibilityIdentifier("account.signIn")
-            DisclosureGroup("Advanced") {
-                Toggle("Make sign-in data on this iPhone", isOn: $onDevice).accessibilityIdentifier("account.onDevice")
-                TextField("Backup server (HTTPS)", text: $server).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                Text("Apple's sign-in needs data that describes a computer. Strata makes it here: Apple sees a new Mac on your account, which is Strata. Only if that doesn't work does it ask this server, then others. Your Apple ID and password are never sent to a server.").font(.footnote).foregroundStyle(.secondary)
-            }
+            NavigationLink { StrataAnisetteSettingsView() } label: { Label("Sign-in data (anisette)", systemImage: "desktopcomputer") }.accessibilityIdentifier("account.anisette")
         } header: { Text("Apple Account") } footer: {
             Text("Use the Apple ID Strata was installed with. Your password goes only to Apple and isn't stored. Staying signed in keeps Apple's session token in this iPhone's Keychain, which automatic refresh needs.")
         }
@@ -536,7 +535,8 @@ struct StrataAppleAccountView: View {
                     row("Team", account.teamName)
                     row("App IDs", "\(account.appIDs.count) registered")
                     row("Devices", "\(account.deviceCount)")
-                    if !account.route.isEmpty { row("Sign-in data from", StrataAnisette.name(account.route)) }
+                    NavigationLink { StrataAnisetteSettingsView() } label: { row("Sign-in data from", account.route.isEmpty ? "" : StrataAnisette.name(account.route)) }
+                        .accessibilityIdentifier("account.anisette")
                     Button("Reload") { Task { await account.reload() } }
                     Button("Sign Out", role: .destructive) { account.signOut() }
                 } header: { Text("Apple Account") } footer: {
@@ -586,7 +586,7 @@ struct StrataAppleAccountView: View {
                         if !account.signedIn { Text("Sign in above first.").font(.footnote).foregroundStyle(.secondary) }
                     }
                 } header: { Text("Refresh") } footer: {
-                    Text("Gets new 7-day profiles from Apple and installs them through LocalDevVPN, so connect it first. It takes seconds and keeps all your apps and data. If the certificate changed, Strata signs itself again instead and closes when iOS replaces it; open it again.")
+                    Text("Gets new 7-day profiles from Apple and installs them through \(StrataVPN.name), so connect it first. It takes seconds and keeps all your apps and data. If the certificate changed, Strata signs itself again instead and closes when iOS replaces it; open it again.")
                 }
             }
             if account.busy { Section { ProgressView() } }

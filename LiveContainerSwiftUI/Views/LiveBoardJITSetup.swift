@@ -28,7 +28,7 @@ struct LiveBoardJITSetup: View {
                                 catch { session.message = error.localizedDescription }
                             }
                         }
-                        Text("Enable Developer Mode in iPhone Settings. Connect LocalDevVPN and Wi-Fi before using Launch with JIT. The first launch may download a developer disk image.")
+                        Text("Enable Developer Mode in iPhone Settings. Connect \(StrataVPN.name) and Wi-Fi before using Launch with JIT. The first launch may download a developer disk image.")
                         Label(LCUtils.strataCanDebug() ? "Debugging permission available" : "Re-signing required: debugging permission missing", systemImage: LCUtils.strataCanDebug() ? "checkmark.shield" : "exclamationmark.shield")
                         Text("Built-in JIT uses a guest process to keep its debugger connection alive. Normal launch requests open that guest full-screen. Keep app extensions when installing Strata. On newer iOS versions, the guest may also need a compatible JIT script in its app settings.").foregroundStyle(.secondary)
                     }
@@ -37,7 +37,7 @@ struct LiveBoardJITSetup: View {
                             .keyboardType(.decimalPad).autocorrectionDisabled()
                         TextField("Remote pairing port", text: $remotePairPort)
                             .keyboardType(.numberPad)
-                        Text("Leave these as they are unless you changed the addresses in LocalDevVPN. This does not change VPN settings.").font(.footnote).foregroundStyle(.secondary)
+                        Text("Leave these as they are unless you changed the addresses in \(StrataVPN.name). This does not change VPN settings.").font(.footnote).foregroundStyle(.secondary)
                     }.disabled(session.busy)
                     Section("Connection check") {
                         Button("Prepare device") { perform("prepare") }.disabled(session.busy || !hasPairing)
@@ -71,7 +71,7 @@ struct LiveBoardJITSetup: View {
                         let url = try result.get()
                         try LiveBoardBuiltInJIT.importPairing(url)
                         hasPairing = true
-                        session.message = "Pairing file imported. Connect LocalDevVPN, then launch an app with JIT."
+                        session.message = "Pairing file imported. Connect \(StrataVPN.name), then launch an app with JIT."
                     } catch { session.message = error.localizedDescription }
                 }
         }.navigationViewStyle(.stack)

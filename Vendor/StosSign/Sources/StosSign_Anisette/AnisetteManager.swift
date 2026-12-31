@@ -118,7 +118,7 @@ public final class AnisetteManager {
         guard let url = url else { throw AnisetteError.noServerFound }
         
         let url1 = url.appendingPathComponent("v3").appendingPathComponent("provisioning_session")
-        let url2 = url1.absoluteString.replacingOccurrences(of: "https://", with: "wss://")
+        let url2 = url1.absoluteString.replacingOccurrences(of: "https://", with: "wss://").replacingOccurrences(of: "http://", with: "ws://")
         let provisioningSessionURL = URL(string: url2)!
         
         

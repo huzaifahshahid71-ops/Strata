@@ -30,3 +30,5 @@ Counting screen time (`StrataPlaytime.swift`, `StrataPlaytimeLog.swift`, the ide
 ## isideload
 
 The requests for Apple's verification code by text message follow [isideload](https://github.com/nab138/isideload) by nab138 (MIT License).
+- em_proxy: https://github.com/SideStore/em_proxy (AGPL-3.0) had the idea of a WireGuard endpoint inside the app that returns packets with swapped addresses. ShareExtension/StrataLoopback.swift is a separate implementation and contains no em_proxy code.
+- WireGuard is a registered trademark of Jason A. Donenfeld. Strata is not affiliated with it.
