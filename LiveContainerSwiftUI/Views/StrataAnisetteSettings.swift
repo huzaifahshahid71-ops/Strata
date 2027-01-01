@@ -45,12 +45,13 @@ extension StrataAnisette {
 
 /// What this iPhone calls itself when it registers with Apple as a computer.
 struct StrataAnisetteIdentity: Equatable {
+    /// Without a serial number, every new computer gets its own.
     var clientInfo: String, serial: String, userAgent: String
-    static let standard = StrataAnisetteIdentity(clientInfo: StrataOnDeviceAnisette.clientInfo, serial: StrataOnDeviceAnisette.serial, userAgent: StrataOnDeviceAnisette.userAgent)
+    static let standard = StrataAnisetteIdentity(clientInfo: StrataOnDeviceAnisette.clientInfo, serial: "", userAgent: StrataOnDeviceAnisette.userAgent)
     private static let key = "StrataAnisetteIdentity", renewKey = "StrataAnisetteRenewIdentity"
     static var current: StrataAnisetteIdentity {
         guard let saved = LCUtils.appGroupUserDefault.dictionary(forKey: key) as? [String: String], let info = saved["clientInfo"], let serial = saved["serial"], let agent = saved["userAgent"] else { return standard }
-        return StrataAnisetteIdentity(clientInfo: info, serial: serial, userAgent: agent)
+        return StrataAnisetteIdentity(clientInfo: info, serial: serial == StrataOnDeviceAnisette.sharedSerial ? "" : serial, userAgent: agent)
     }
     func save() {
         if self == .standard { LCUtils.appGroupUserDefault.removeObject(forKey: Self.key) }
@@ -63,14 +64,15 @@ struct StrataAnisetteIdentity: Equatable {
     }
     /// What is wrong with it, or nil. These values become HTTP headers.
     var problem: String? {
-        for value in [clientInfo, serial, userAgent] where value.isEmpty || value.count > 200 || !value.unicodeScalars.allSatisfy({ (32...126).contains($0.value) }) {
-            return "Fill in all three, with plain letters, digits and signs only."
+        for value in [clientInfo, userAgent] + (serial.isEmpty ? [] : [serial]) where value.isEmpty || value.count > 200 || !value.unicodeScalars.allSatisfy({ (32...126).contains($0.value) }) {
+            return "Fill in the computer and the user agent, with plain letters, digits and signs only."
         }
         if clientInfo.range(of: "^<[^<>;]+> <[^<>;]+;[^<>;]+;[^<>;]+> <[^<>]+>$", options: .regularExpression) == nil {
             return "The computer has to look like <model> <system;version;build> <program>."
         }
         if clientInfo.contains("<macOS;") { return "Apple refuses computers whose system is written “macOS”. Write “Mac OS X”." }
-        if serial.range(of: "^[A-Z0-9]{8,14}$", options: .regularExpression) == nil { return "The serial number has 8 to 14 capital letters and digits." }
+        if serial == StrataOnDeviceAnisette.sharedSerial { return "Apple refuses this serial number. Leave it empty and Strata makes its own." }
+        if !serial.isEmpty, serial.range(of: "^[A-Z0-9]{8,14}$", options: .regularExpression) == nil { return "The serial number has 8 to 14 capital letters and digits." }
         return nil
     }
 }
@@ -163,7 +165,7 @@ struct StrataAnisetteSettingsView: View {
         Group {
             Section {
                 field("Computer", $draft.clientInfo, "anisette.clientInfo")
-                field("Serial number", $draft.serial, "anisette.serial")
+                field("Serial number", $draft.serial, "anisette.serial", empty: "Automatic: a new one for each computer")
                 field("User agent", $draft.userAgent, "anisette.userAgent")
                 Button("Save") {
                     if let problem = draft.problem { note = problem; return }
@@ -178,14 +180,14 @@ struct StrataAnisetteSettingsView: View {
                 Toggle("Make a new identity at the next sign-in", isOn: $renew).accessibilityIdentifier("anisette.renew")
                     .onChange(of: renew) { StrataAnisetteIdentity.renew = $0 }
             } footer: {
-                Text("If Apple keeps refusing the data made here. Apple then sees another new Mac on your account. Don't do it over and over: too many attempts can get an Apple ID locked.")
+                Text("If Apple keeps refusing the data made here. It gets its own serial number, and Apple sees another new Mac on your account. Don't do it over and over: too many attempts can get an Apple ID locked.")
             }
         }
     }
-    private func field(_ title: String, _ text: Binding<String>, _ identifier: String) -> some View {
+    private func field(_ title: String, _ text: Binding<String>, _ identifier: String, empty: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title).font(.caption).foregroundStyle(.secondary)
-            TextField(title, text: text).textInputAutocapitalization(.never).autocorrectionDisabled().font(.footnote.monospaced()).accessibilityIdentifier(identifier)
+            TextField(empty ?? title, text: text).textInputAutocapitalization(.never).autocorrectionDisabled().font(.footnote.monospaced()).accessibilityIdentifier(identifier)
         }
     }
 }

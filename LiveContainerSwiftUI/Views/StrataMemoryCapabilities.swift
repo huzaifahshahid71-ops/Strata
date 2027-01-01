@@ -41,7 +41,7 @@ import StosSign_Anisette
         registrations = []; selectedHost = ""; selectedGuest = ""
         busy = true; status = "Connecting…"
         let operation = UUID(); generation = operation
-        let manager = AnisetteManager(); anisette = manager
+        let manager = AnisetteManager(serialNumber: StrataOnDeviceAnisette.newSerial()); anisette = manager
         let email = appleID, secret = password
         task = Task {
             defer { if generation == operation { password = ""; code = ""; busy = false; task = nil } }

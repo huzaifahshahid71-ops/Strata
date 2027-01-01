@@ -1,8 +1,8 @@
 {
-  "version": "5.0.2",
-  "tag": "v5.0.2",
-  "developmentRevision": 87,
-  "previousRelease": "v5.0.1",
-  "ipaSha256": "e7408a55a73e4769f48afc48716e1ac7dd85b5e4eb541b8e423b20ab239b53d4",
+  "version": "5.0.3",
+  "tag": "v5.0.3",
+  "developmentRevision": 88,
+  "previousRelease": "v5.0.2",
+  "ipaSha256": "9954f3f33bcf6a210f288164e6fb69e5d629f31a6a49690ca41b84e21c1964d5",
   "bundleVersionRetainedForCompatibility": true
 }

@@ -14,16 +14,25 @@ enum StrataOnDeviceAnisette {
     static let clientInfo = "<MacBookPro13,3> <Mac OS X;10.12.6;16G29> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
     private static let firstClientInfo = "<Mac14,15> <Mac OS X;27.0.1;26A434> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
     static let userAgent = "akd/1.0 CFNetwork/811.5.4 Darwin/16.7.0"
-    static let serial = "C02000000000"
-    private static let version = 2
+    /// The serial number every Strata gave until 5.0.2. Apple refuses it since 1 Jan 2027 (-20970), for everyone at once.
+    static let sharedSerial = "C02000000000"
+    /// So every computer gets its own. No real Mac can have one of these: a 0 is never used for the year, the fourth character.
+    static func newSerial() -> String { "C020" + String((0..<8).map { _ in "0123456789ABCDEFGHJKLMNPQRSTUVWXYZ".randomElement()! }) }
+    private static let version = 3   // has its own serial number
 
     struct Machine: Codable {
         let deviceID: String, hardware: Data, state: Data, routing: String
         var version: Int? = nil   // none: registered before December 2026
         var identity: [String]? = nil   // what it was registered as, when that isn't the default: computer, serial number, user agent
+        var ownSerial: Bool? = nil   // Strata made the serial number up, nobody chose it
         var registeredAs: StrataAnisetteIdentity {
-            guard let identity, identity.count == 3 else { return .standard }
+            guard let identity, identity.count == 3 else { return StrataAnisetteIdentity(clientInfo: clientInfo, serial: sharedSerial, userAgent: userAgent) }
             return StrataAnisetteIdentity(clientInfo: identity[0], serial: identity[1], userAgent: identity[2])
+        }
+        func fits(_ wanted: StrataAnisetteIdentity) -> Bool {
+            var mine = registeredAs
+            if ownSerial == true { mine.serial = "" }
+            return mine == wanted
         }
         /// What a Mac sends as its local user, derived from the device ID.
         static func localUser(_ deviceID: String) -> String { Data(deviceID.utf8).base64EncodedString() }
@@ -57,13 +66,13 @@ enum StrataOnDeviceAnisette {
     static func fetch(newSignIn: Bool, report: (String) -> Void) async throws -> AnisetteData {
         let machine: Machine
         let wanted = StrataAnisetteIdentity.current
-        if let known = try saved(), !newSignIn || ((known.version ?? 1) >= version && known.registeredAs == wanted && !StrataAnisetteIdentity.renew) { machine = known } else {
+        if let known = try saved(), !newSignIn || ((known.version ?? 1) >= version && known.fits(wanted) && !StrataAnisetteIdentity.renew) { machine = known } else {
             report("Setting up sign-in on this iPhone…")
             machine = try await register(as: wanted)
             try save(machine)
             StrataAnisetteIdentity.renew = false
         }
-        let now = Date(), current = (machine.version ?? 1) >= version
+        let now = Date(), current = (machine.version ?? 1) >= 2
         let proof = try AppleDeviceProof(state: machine.state, hardware: machine.hardware, date: now)
         guard let routing = UInt64(machine.routing) else { throw StrataAddonError("The saved sign-in identity is damaged.") }
         return AnisetteData(machineID: proof.machineID, oneTimePassword: proof.oneTimePassword, localUserID: Machine.localUser(machine.deviceID), routingInfo: routing,
@@ -72,7 +81,9 @@ enum StrataOnDeviceAnisette {
 
     // MARK: Registration
 
-    private static func register(as identity: StrataAnisetteIdentity) async throws -> Machine {
+    private static func register(as wanted: StrataAnisetteIdentity) async throws -> Machine {
+        var identity = wanted
+        if wanted.serial.isEmpty { identity.serial = newSerial() }
         let deviceID = UUID().uuidString.uppercased()
         var random = [UInt8](repeating: 0, count: 20)
         guard SecRandomCopyBytes(kSecRandomDefault, random.count, &random) == errSecSuccess else { throw StrataAddonError("This iPhone couldn't make random data.") }
@@ -90,7 +101,7 @@ enum StrataOnDeviceAnisette {
         guard let routing = finished["X-Apple-I-MD-RINFO"] as? String, UInt64(routing) != nil else { throw StrataAddonError("Apple's answer lacks routing data.") }
         let state = try registration.finish(withPTM: try field(finished, "ptm"), trustKey: try field(finished, "tk"))
         return Machine(deviceID: deviceID, hardware: hardware, state: state, routing: routing, version: version,
-                       identity: identity == .standard ? nil : [identity.clientInfo, identity.serial, identity.userAgent])
+                       identity: [identity.clientInfo, identity.serial, identity.userAgent], ownSerial: wanted.serial.isEmpty)
     }
     private static func appleURL(_ value: Any?) -> URL? {
         guard let text = value as? String, let url = URL(string: text), url.scheme == "https", url.host?.hasSuffix(".apple.com") == true else { return nil }

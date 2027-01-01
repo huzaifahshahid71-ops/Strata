@@ -65,18 +65,18 @@ enum StrataAnisette {
 
     private static func account(_ server: URL) -> String { (server.host ?? "") + (server.port.map { ":\($0)" } ?? "") }
     /// The identity a server provisioned for this iPhone, kept so Apple keeps seeing the same "computer".
-    /// One made before Apple's change of December 2026 (no version) only serves the saved sign-in it belongs to.
-    static func saved(for server: URL, newSignIn: Bool) -> (identifier: String, adiPb: String)? {
+    /// One with the serial number all of Strata shared (before version 3) only serves the saved sign-in it belongs to.
+    static func saved(for server: URL, newSignIn: Bool) -> (identifier: String, adiPb: String, serial: String)? {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account(server),
                                     kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
         var item: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data,
               let dict = try? JSONSerialization.jsonObject(with: data) as? [String: String],
-              let identifier = dict["identifier"], let adiPb = dict["adiPb"], !newSignIn || dict["version"] != nil else { return nil }
-        return (identifier, adiPb)
+              let identifier = dict["identifier"], let adiPb = dict["adiPb"], !newSignIn || dict["version"] == "3" else { return nil }
+        return (identifier, adiPb, dict["serial"] ?? StrataOnDeviceAnisette.sharedSerial)
     }
-    static func save(identifier: String?, adiPb: String?, for server: URL) {
-        guard let identifier, let adiPb, let data = try? JSONSerialization.data(withJSONObject: ["identifier": identifier, "adiPb": adiPb, "version": "2"]) else { return }
+    static func save(identifier: String?, adiPb: String?, serial: String, for server: URL) {
+        guard let identifier, let adiPb, let data = try? JSONSerialization.data(withJSONObject: ["identifier": identifier, "adiPb": adiPb, "serial": serial, "version": "3"]) else { return }
         let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account(server)]
         SecItemDelete(base as CFDictionary)
         var add = base; add[kSecValueData as String] = data; add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
@@ -127,9 +127,10 @@ enum StrataAnisette {
             guard let url = address(candidate) else { continue }
             report("Getting sign-in data from \(url.host ?? candidate)…")
             let saved = saved(for: url, newSignIn: newSignIn)
+            let serial = saved?.serial ?? StrataOnDeviceAnisette.newSerial()
             do {
-                let response = try await AnisetteManager().getAnisetteData(anisetteURL: url, identifier: saved?.identifier, adiPb: saved?.adiPb)
-                if saved == nil { save(identifier: response.localIdentifier, adiPb: response.adiPb, for: url) }
+                let response = try await AnisetteManager(serialNumber: serial).getAnisetteData(anisetteURL: url, identifier: saved?.identifier, adiPb: saved?.adiPb)
+                if saved == nil { save(identifier: response.localIdentifier, adiPb: response.adiPb, serial: serial, for: url) }
                 return (renamed(response.anisette), candidate)
             } catch {
                 lastError = error
@@ -153,7 +154,7 @@ enum StrataAnisette {
         if text.contains("-20209") || text.contains("accountLocked") { return "Apple has locked this Apple ID for security reasons. Unlock it at iforgot.apple.com, then wait before signing in again." }
         if text.contains("503") || (error as? CocoaError)?.code == .propertyListReadCorrupt { return "Apple is temporarily refusing sign-ins from this device after several attempts. Wait 30–60 minutes and try once." }
         if text.contains("-20970") || text.contains("-29004") {
-            return "Apple didn't accept this sign-in. Check that the Apple ID is written correctly. If it is, this isn't about your password: wait an hour, then try once more."
+            return "Apple didn't accept this sign-in. Check that the Apple ID is written correctly. If it is, this isn't about your password: wait an hour, then try once more. If it still fails, Apple may have changed something again, so look for a newer Strata."
         }
         if text.contains("-36607") || text.contains("(-1)") || text.contains("code: -1,") {
             return "Apple can't sign this Apple ID in. Check that it is written correctly, and that it signs in at account.apple.com: it may be locked there. Then try once more."
@@ -247,9 +248,9 @@ enum StrataAnisette {
             // These mean the identity itself is no good; anything else may be a temporary refusal, so it is kept.
             let unusable = ["-20970", "-22410", "-29004", "-45061"].contains(where: "\(error)".contains)
             if unusable { StrataOnDeviceAnisette.forget() }
-            // Some new identities are refused at random, before Apple looks at the account. Another one usually works.
-            if !retried, "\(error)".contains("-29004") {
-                status = "Trying once more with new sign-in data…"
+            // Apple refuses some computers before it looks at the account. Another one, with another serial number, usually works.
+            if !retried, unusable {
+                status = "Trying once more as another computer…"
                 try await Task.sleep(nanoseconds: 2_000_000_000)
                 return try await authenticate(email: email, password: password, routes: routes, retried: true)
             }

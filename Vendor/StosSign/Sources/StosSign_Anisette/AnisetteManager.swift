@@ -82,7 +82,9 @@ public final class AnisetteManager {
         return .init(anisette: ani, adiPb: localAdiPb, localIdentifier: localIdentifier)
     }
     
-    public init() {}
+    /// Strata: the serial number of the computer this stands for. It has to stay the same for an identity.
+    private let serialNumber: String
+    public init(serialNumber: String) { self.serialNumber = serialNumber }
     public func cancel() {
         continuationLock.lock(); cancelled = true; continuationLock.unlock()
         failProvisioning(with: CancellationError()); session.invalidateAndCancel()
@@ -439,7 +441,7 @@ public final class AnisetteManager {
         request.setValue("*/*", forHTTPHeaderField: "Accept")
         request.setValue("com.apple.dt.Xcode", forHTTPHeaderField: "X-Apple-I-Client-Bundle-Id")
         request.setValue("Xcode", forHTTPHeaderField: "X-Apple-Client-App-Name")
-        request.setValue("C02000000000", forHTTPHeaderField: "X-Apple-I-SRL-NO")
+        request.setValue(serialNumber, forHTTPHeaderField: "X-Apple-I-SRL-NO")
         
         if let mdLu = mdLu {
             request.setValue(mdLu, forHTTPHeaderField: "X-Apple-I-MD-LU")
@@ -489,7 +491,7 @@ public final class AnisetteManager {
         }
         
         // Build the anisette data dictionary
-        var formattedJSON: [String: String] = ["deviceSerialNumber": "C02000000000"]
+        var formattedJSON: [String: String] = ["deviceSerialNumber": serialNumber]
         
         if let machineID = json["X-Apple-I-MD-M"] { formattedJSON["machineID"] = machineID }
         if let oneTimePassword = json["X-Apple-I-MD"] { formattedJSON["oneTimePassword"] = oneTimePassword }

@@ -1,4 +1,4 @@
-# Strata 5.0.2
+# Strata 5.0.3
 
 A customizable launcher for iPhone and iPad, built on [LiveContainer](https://github.com/LiveContainer/LiveContainer). It runs the apps and games you add inside one app, with nine interfaces, and it signs and refreshes itself.
 
@@ -7,6 +7,12 @@ A customizable launcher for iPhone and iPad, built on [LiveContainer](https://gi
 ## Interfaces
 
 iOS Home, Cinematic, Big Picture, Switchboard, Shelf, Arcade, Cover Flow, Wheel and Theater. All of them work with touch, and the landscape ones with controllers. Categories, artwork and hidden apps are shared between them.
+
+## What's new in 5.0.3
+
+- Fixes "Apple didn't accept this sign-in". Every Strata now signs in as its own computer.
+
+Can't sign in with an older version? See [docs/Strata-5.0.3.md](docs/Strata-5.0.3.md).
 
 ## What's new in 5.0.2
 
@@ -43,7 +49,7 @@ On iOS 27, Strata and the apps you open can fill a display connected by cable or
 
 ## Install
 
-Get **Strata-5.0.2.ipa** from [Releases](https://github.com/huzaifahshahid71-ops/Strata/releases/latest). It needs signing with your own Apple ID, for example with [iloader](https://github.com/nab138/iloader) or SideStore.
+Get **Strata-5.0.3.ipa** from [Releases](https://github.com/huzaifahshahid71-ops/Strata/releases/latest). It needs signing with your own Apple ID, for example with [iloader](https://github.com/nab138/iloader) or SideStore.
 
 If you already have Strata, install it **as an update** with the same Apple ID and choose **Keep All Extensions**. Don't delete the old one: your apps and data are inside it.
 
