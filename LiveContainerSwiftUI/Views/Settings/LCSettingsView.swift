@@ -88,7 +88,7 @@ struct LCSettingsView: View {
                     StrataCreditsButton(location: "settings.about")
                     NavigationLink("App Extensions") { StrataExtensionsView(apps: sharedModel.apps) }
                     NavigationLink("iPhone Apps") { StrataPhoneAppsView() }
-                    NavigationLink("Refresh") { StrataAutoRefreshSettings() }
+                    NavigationLink("Sideload & Refresh") { StrataSideloadView() }
                     if #available(iOS 16.0, *) {
                     NavigationLink("Runtime Manager · Strata " + StrataVersion.display) { StrataRuntimeCenter(apps: sharedModel.apps + sharedModel.hiddenApps, launch: { app in Task { do {
                         if app.uiIsLocked && !sharedModel.isHiddenAppUnlocked { guard try await LCUtils.authenticateUser() else { return } }
@@ -207,8 +207,7 @@ struct LCSettingsView: View {
                     Text("lc.settings.JitDesc".loc)
                 }
                 
-                Section { NavigationLink("Automatic refresh") { StrataAutoRefreshSettings() }
-                    NavigationLink("Memory and signing permissions") { StrataMemorySettings() } }
+                Section { NavigationLink("Memory and signing permissions") { StrataMemorySettings() } }
                 Section {
                     Picker(selection: $selected32BitEmulator) {
                         ForEach(sharedModel.arm32EmuApps, id: \.self) { app in

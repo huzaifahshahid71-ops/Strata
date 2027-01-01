@@ -4,7 +4,7 @@ struct AnisetteData { var machineID = "m", oneTimePassword = "o", localUserID = 
 enum AppleAPIError: Error { case requiresTwoFactorAuthentication, incorrectVerificationCode, unknown, customError(code: Int, message: String) }
 final class AppleAPI { static let shared = AppleAPI(); let session: URLSession = { let c = URLSessionConfiguration.ephemeral; c.protocolClasses = [Fake.self]; return URLSession(configuration: c) }() }
 final class Fake: URLProtocol {
-    nonisolated(unsafe) static var answers: [String: [(Int, String)]] = [:]; nonisolated(unsafe) static var calls: [String] = []
+    nonisolated(unsafe) static var answers: [String: [(Int, String)]] = [:]; nonisolated(unsafe) static var calls: [String] = []; nonisolated(unsafe) static var passwords: [String] = []
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
@@ -13,6 +13,7 @@ final class Fake: URLProtocol {
         if let s = request.httpBodyStream { s.open(); var b = [UInt8](repeating: 0, count: 4096); while case let n = s.read(&b, maxLength: 4096), n > 0 { body.append(contentsOf: b[0..<n]) } }
         let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
         let key = request.httpMethod! + " " + request.url!.path
+        Fake.passwords.append(request.value(forHTTPHeaderField: "X-Apple-I-MD") ?? "")
         Fake.calls.append(key + ((json?["phoneNumber"] as? [String: Any])?["id"].map { " #\($0)" } ?? ""))
         var list = Fake.answers[key] ?? [(500, "")]; let answer = list.removeFirst(); if !list.isEmpty { Fake.answers[key] = list }
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: answer.0, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
@@ -35,6 +36,17 @@ func run(_ name: String, _ answers: [String: [(Int, String)]], alreadySent: Bool
     let pass = Fake.calls == expect && ok == accepted && said.contains(says); if !pass { failed += 1 }
     print(pass ? "PASS" : "FAIL", name, pass ? "" : "\(Fake.calls) ok=\(ok) \(said)")
 }
+/// Apple's one-time data is renewed when entering the code takes long, and the old data is kept when that fails.
+func renewal(_ name: String, age: TimeInterval, renews: Bool, expect: [String]) async {
+    Fake.answers = [info: [(200, numbers)], push: [(200, "")], device: [(200, good)]]; Fake.calls = []; Fake.passwords = []
+    var old = AnisetteData(); old.date = Date().addingTimeInterval(-age)
+    try? await Authentication.requestTrustedDeviceTwoFactorCode(dsid: "1", idmsToken: "t", anisetteData: old, renewData: { renews ? { var n = AnisetteData(); n.oneTimePassword = "new"; return n }() : nil }) { $0("123456") }
+    let pass = Fake.passwords == expect; if !pass { failed += 1 }
+    print(pass ? "PASS" : "FAIL", name, pass ? "" : "\(Fake.passwords)")
+}
+await renewal("old one-time data is renewed", age: 90, renews: true, expect: ["new", "new", "new"])
+await renewal("fresh one-time data is kept", age: 0, renews: true, expect: ["o", "o", "o"])
+await renewal("no newer data: the old is used", age: 90, renews: false, expect: ["o", "o", "o"])
 await run("device code", [info: [(200, numbers)], push: [(200, "")], device: [(200, good)]], expect: [info, push, device], says: "asked to show")
 await run("already sent is asked for too", [info: [(200, numbers)], push: [(200, "")], device: [(200, good)]], alreadySent: true, expect: [info, push, device], says: "asked to show")
 await run("refused by devices, texts by itself", [info: [(200, numbers)], push: [(403, "")], text: [(200, "")], check: [(200, "")]], alreadySent: true, expect: [info, push, text + " #3", check + " #3"], says: "ending in 42")

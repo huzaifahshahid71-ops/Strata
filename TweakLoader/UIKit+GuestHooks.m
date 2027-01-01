@@ -57,7 +57,7 @@ static CGFloat StrataGuestScreenScale(CGFloat original) {
     if (self != UIScreen.mainScreen) return original;
     // Always reported for portrait, in pixels.
     CGSize size = StrataGuestScreenBounds(CGRectZero).size; CGFloat scale = self.nativeScale;
-    return size.width > 1 ? CGRectMake(0, 0, MIN(size.width, size.height) * scale, MAX(size.width, size.height) * scale) : original;
+    return size.width > 1 ? CGRectMake(0, 0, floor(MIN(size.width, size.height) * scale), floor(MAX(size.width, size.height) * scale)) : original;
 }
 @end
 static void StrataHookScreen(void) {

@@ -331,7 +331,8 @@ extension StrataAppleAccount {
 
     /// Renews Strata's signature. `interactive` also allows signing Strata again, which closes it.
     /// Returns one plain sentence for the screen or the Shortcut.
-    func renew(interactive: Bool, report: @escaping @MainActor (String, Double) -> Void) async throws -> String {
+    /// `others`: also the apps Strata put on the Home Screen.
+    func renew(interactive: Bool, others includeOthers: Bool = true, report: @escaping @MainActor (String, Double) -> Void) async throws -> String {
         let tunnel = try Tunnel.configured()
         // An earlier attempt got everything from Apple but couldn't reach the iPhone's own address.
         if let prepared = StrataPreparedRefresh.current(), !interactive || StrataIdentity.pending() == nil {
@@ -349,7 +350,7 @@ extension StrataAppleAccount {
 
         if sameCertificate && (pending == nil || !interactive) {
             try Task.checkCancellation()
-            let others = await prepareHomeScreenApps(plan: plan) { report($0, 0.25) }
+            let others = includeOthers ? await prepareHomeScreenApps(plan: plan) { report($0, 0.25) } : (apps: [], problems: [])
             try Task.checkCancellation()
             let list = Array(profiles.values)
             let prepared = StrataPreparedRefresh(profiles: list.map(\.data), homeApps: others.apps, notes: others.problems,
@@ -358,12 +359,12 @@ extension StrataAppleAccount {
             return try await installPrepared(prepared, tunnel: tunnel, report: report)
         }
 
-        guard interactive else { throw StrataAddonError("Strata has to be signed with a new certificate, which needs a tap: open Apple Account & Signing and choose Refresh Strata now.") }
+        guard interactive else { throw StrataAddonError("Strata has to be signed with a new certificate, which needs a tap: open Sideload & Refresh and tap Refresh All.") }
         guard let identity = pending ?? StrataIdentity.current().flatMap({ plan.covers($0) ? $0 : nil }) else {
             throw StrataAddonError("The certificate Strata is signed with isn't valid any more, and this iPhone has no other one. Tap Create a certificate, then refresh again.")
         }
         guard !StrataAutoRefresh.shared.mobileOnly else { throw StrataAddonError("Strata has to be signed again completely this time, which needs Wi-Fi. Connect to Wi-Fi with \(StrataVPN.name) on, then refresh again.") }
-        _ = await renewHomeScreenApps(plan: plan, tunnel: tunnel) { report($0, 0.25) }   // Strata closes at the end of this
+        if includeOthers { _ = await renewHomeScreenApps(plan: plan, tunnel: tunnel) { report($0, 0.25) } }   // Strata closes at the end of this
         report("Signing a copy of Strata on this iPhone…", 0.3)
         let work = FileManager.default.temporaryDirectory.appendingPathComponent("StrataRefresh", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: work) }

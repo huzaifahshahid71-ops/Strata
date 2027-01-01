@@ -54,8 +54,7 @@ struct StrataSettingsApp: View {
             Entry(id: "playtime", title: "Screen Time", symbol: "hourglass", tint: .indigo, section: "Apps", keywords: "playtime screen time hours played tracking statistics week") { AnyView(StrataScreenTimeView(apps: sharedModel.isHiddenAppUnlocked ? allApps : sharedModel.apps)) },
             Entry(id: "artwork", title: "Game Artwork", symbol: "photo.stack.fill", tint: .indigo, section: "Interface", keywords: "steamgriddb artwork cover poster background games images api key") { AnyView(StrataArtworkSettings(apps: allApps)) },
             Entry(id: "account", title: "Apple Account & Signing", symbol: "person.crop.circle.badge.checkmark", tint: .blue, section: "System", keywords: "apple id sign in certificate signing app ids devices expiry revoke pairing file anisette server") { AnyView(StrataAppleAccountView()) },
-            Entry(id: "update", title: "Update Strata", symbol: "arrow.down.app.fill", tint: .blue, section: "System", keywords: "update upgrade new version ipa install strata") { AnyView(StrataUpdateView()) },
-            Entry(id: "homeapps", title: "Home Screen Apps", symbol: "plus.app.fill", tint: .green, section: "Apps", keywords: "install ipa native home screen sideload app sign ios") { AnyView(StrataHomeScreenAppsView()) },
+            Entry(id: "sideload", title: "Sideload & Refresh", symbol: "arrow.down.app.fill", tint: .blue, section: "System", keywords: "sideload install ipa native home screen app refresh automatic expiry days left update upgrade new version strata vpn wireguard localdevvpn shortcut automation reminders") { AnyView(StrataSideloadView()) },
             Entry(id: "pairing", title: "Pairing File", symbol: "link.badge.plus", tint: .green, section: "System", keywords: "pairing file jit developer mode pair") { AnyView(StrataPairingView()) },
             Entry(id: "forge", title: "Strata Forge", symbol: "sparkles", tint: .orange, section: "Apps", keywords: "forge ai debugging claude openai gemini deepseek builder logs patch") { AnyView(StrataForgeView()) },
             Entry(id: "addons", title: "Addons", symbol: "puzzlepiece.fill", tint: .purple, section: "Apps", keywords: "addons add-ons store wq files ryp0 file manager cache cleaner install update tools") { AnyView(StrataAddonsView()) },
@@ -64,7 +63,6 @@ struct StrataSettingsApp: View {
             Entry(id: "sources", title: "Sources", symbol: "books.vertical", tint: .orange, section: "Apps", keywords: "sources repositories install altstore") { AnyView(LCSourcesView()) },
             Entry(id: "tweaks", title: "Tweaks", symbol: "wrench.and.screwdriver", tint: .pink, section: "Apps", keywords: "tweaks dylib inject") { AnyView(LCTweaksView()) },
             Entry(id: "runtime", title: "Runtime Manager", symbol: "shippingbox.fill", tint: .brown, section: "System", keywords: "runtime guests files backups restore containers hostjit") { if #available(iOS 16.0, *) { return AnyView(runtimeCenter) } else { return AnyView(Text("Requires iOS 16 or later.")) } },
-            Entry(id: "refresh", title: "Refresh", symbol: "arrow.triangle.2.circlepath", tint: .cyan, section: "System", keywords: "refresh automatic expiry certificate vpn wireguard shortcut automation") { AnyView(StrataAutoRefreshSettings()) },
             Entry(id: "identity", title: "Signing Identity", symbol: "signature", tint: .mint, section: "System", keywords: "signing identity certificate localsigner keychain") { if #available(iOS 16.0, *) { return AnyView(StrataIdentitySettings()) } else { return AnyView(Text("Requires iOS 16 or later.")) } },
             Entry(id: "advanced", title: "Advanced (LiveContainer)", symbol: "gearshape.2", tint: .gray, section: "System", keywords: "advanced livecontainer settings multitask jit enabler data management") { AnyView(LCSettingsView()) },
             Entry(id: "about", title: "About Strata", symbol: "info.circle", tint: .blue, section: "About", keywords: "about version credits github") { AnyView(StrataAboutView()) },
@@ -79,7 +77,7 @@ struct StrataSettingsApp: View {
         } catch { errorInfo = error.localizedDescription } } }, manage: { _ in openManagement() })
     }
 
-    private var quickTiles: [Entry] { ["jit", "memory", "storage", "refresh", "framegen", "switcher", "addons", "runtime"].compactMap { id in entries.first { $0.id == id } } }
+    private var quickTiles: [Entry] { ["jit", "memory", "storage", "playtime", "framegen", "switcher", "addons", "runtime"].compactMap { id in entries.first { $0.id == id } } }
     private var matches: [Entry] {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return entries }
@@ -107,13 +105,16 @@ struct StrataSettingsApp: View {
         List {
             Section {
                 if #available(iOS 16.0, *) {
-                    Button { open("account") } label: {
+                    HStack(spacing: 14) {
+                        StrataAccountCardPicture()
+                        Button { open("account") } label: {
                         HStack { StrataAccountCard(); Spacer(minLength: 8); Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }.contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityIdentifier("settings.account")
+                        }.buttonStyle(.plain).accessibilityIdentifier("settings.account")
+                    }
                 } else {
-                    NavigationLink { destination("account") } label: { StrataAccountCard() }.accessibilityIdentifier("settings.account")
+                    HStack(spacing: 14) { StrataAccountCardPicture(); NavigationLink { destination("account") } label: { StrataAccountCard() }.accessibilityIdentifier("settings.account") }
                 }
-                link("update")
+                link("sideload")
                 HStack { Image(systemName: "magnifyingglass").foregroundStyle(.secondary); TextField("Search settings", text: $query).autocapitalization(.none).disableAutocorrection(true).submitLabel(.search).accessibilityIdentifier("settings.search") }
             }
             if query.isEmpty { mainSections } else {
@@ -143,7 +144,7 @@ struct StrataSettingsApp: View {
         }
         Section("Apps") {
             actionRow("Manage Apps", symbol: "square.stack.3d.up", tint: .blue, id: "settings.manage") { openManagement() }
-            link("addons"); link("forge"); link("homeapps"); link("iphone"); link("extensions"); link("sources"); link("tweaks")
+            link("addons"); link("forge"); link("iphone"); link("extensions"); link("sources"); link("tweaks")
         }
         Section {
             Toggle(isOn: $seamlessSwitching) { row("Seamless app switching", symbol: "rectangle.stack.fill", tint: .indigo) }
@@ -158,7 +159,7 @@ struct StrataSettingsApp: View {
             link("framegen"); link("storage")
         } header: { Text("Performance") } footer: { Text("The overlay shows memory used and the limit for Strata, each app and each helper (RAM donor) process, with peaks.") }
         Section("System") {
-            link("pairing"); link("runtime"); link("refresh"); link("identity"); link("advanced")
+            link("runtime"); link("identity"); link("advanced")
             actionRow("Run Setup Again", symbol: "sparkles", tint: .pink, id: "settings.welcome") { close(); NotificationCenter.default.post(name: .strataOpenWelcome, object: nil) }
         }
         Section("About") {
@@ -244,9 +245,7 @@ private struct StrataAccountCard: View {
         return ("Signed until " + expires.formatted(date: .abbreviated, time: .shortened), left < 86_400)
     }
     var body: some View {
-        HStack(spacing: 14) {
-            Image(systemName: name == nil ? "person.crop.circle.badge.plus" : "person.crop.circle.fill").resizable().scaledToFit()
-                .symbolRenderingMode(.hierarchical).foregroundStyle(.tint).frame(width: 56, height: 56).accessibilityHidden(true)
+        HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(name ?? "Sign in to Strata").font(.title3.weight(.semibold)).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.7)
                 Text(name == nil ? "Use your Apple ID to sign apps, refresh and update" : "Apple Account & Signing").font(.subheadline).foregroundStyle(.secondary)
@@ -260,6 +259,11 @@ private struct StrataAccountCard: View {
         .onChange(of: account.signedIn) { _ in reload() }
     }
     private func reload() { savedName = StrataSavedSession.load()?.name; refresh.reloadStatus() }
+}
+
+/// Your own picture, left of the account row.
+private struct StrataAccountCardPicture: View {
+    var body: some View { StrataAccountPictureButton(size: 60).padding(.vertical, 4) }
 }
 
 /// Gear icon of the built-in Settings app tile.

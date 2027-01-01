@@ -48,7 +48,9 @@ import StosSign_Anisette
             do {
                 let data = try await manager.getAnisetteData(anisetteURL: url)
                 try Task.checkCancellation()
-                let (account, authenticated) = try await AppleAPI.shared.authenticate(appleID: email, password: secret, anisetteData: data.anisette) { [weak self] callback in
+                let (account, authenticated) = try await AppleAPI.shared.authenticate(appleID: email, password: secret, anisetteData: StrataAnisette.renamed(data.anisette), renewData: {
+                    (try? await manager.getAnisetteData(anisetteURL: url, identifier: data.localIdentifier, adiPb: data.adiPb)).map { StrataAnisette.renamed($0.anisette) }
+                }) { [weak self] callback in
                     await MainActor.run {
                         guard let self, self.generation == operation, !Task.isCancelled else { callback(nil); return }
                         self.verification = callback; self.code = ""; self.needsCode = true
@@ -83,8 +85,12 @@ import StosSign_Anisette
         }
     }
     func submitCode() {
-        let value = code.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard value.count == 6, value.allSatisfy(\.isNumber), let callback = verification else { return }
+        let value = code.compactMap(\.wholeNumberValue).map(String.init).joined()
+        guard let callback = verification else { return }
+        guard value.count == 6 else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { if self.verification != nil { self.needsCode = true } }
+            return
+        }
         verification = nil; needsCode = false; callback(value); code = ""
     }
     func apply(bypass: Bool = false) {

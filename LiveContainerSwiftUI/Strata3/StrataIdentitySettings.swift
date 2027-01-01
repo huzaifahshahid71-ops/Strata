@@ -34,7 +34,7 @@ struct StrataIdentitySettings: View {
                 Text("Use the identity that signed the executing app. Passwords are kept exactly as entered, including empty passwords and spaces. The vault is not included in guest backups.").font(.caption).foregroundStyle(.secondary)
             }
             Section("Provisioning") {
-                Text("Strata renews its profiles itself under Settings → Refresh. A signing identity alone can't renew an expired profile.").font(.footnote)
+                Text("Strata renews its profiles itself under Settings → Sideload & Refresh. A signing identity alone can't renew an expired profile.").font(.footnote)
             }
             if !status.isEmpty { Section { Text(status).accessibilityIdentifier("identity.status") } }
         }

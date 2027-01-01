@@ -213,7 +213,7 @@ struct LiveBoardHomeScreen: View {
         .sheet(isPresented: $memorySetup) { NavigationView { StrataMemorySettings().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { memorySetup = false } } } } }
         .sheet(isPresented: $runtimeSetup) { if #available(iOS 16.0, *) { NavigationView { StrataRuntimeCenter(apps: toolsSharedModel.apps + toolsSharedModel.hiddenApps, launch: { app in runtimeSetup = false; launch(app) }, manage: { app in runtimeSetup = false; manage(app) }).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { runtimeSetup = false } } } } } }
         .sheet(isPresented: $frameGenSetup) { NavigationView { StrataFrameGenSettings(apps: apps, selected: frameGenApp).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { frameGenSetup = false } } } } }
-        .sheet(isPresented: $refreshSetup) { NavigationView { StrataAutoRefreshSettings().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { refreshSetup = false } } } } }
+        .sheet(isPresented: $refreshSetup) { NavigationView { StrataSideloadView().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { refreshSetup = false } } } } }
         .sheet(isPresented: $jitSetup) { LiveBoardJITSetup() }
         .sheet(isPresented: $customizing, onDismiss: {
             if pendingHomeSheet == "widgets" { addingWidget = true }
@@ -660,7 +660,7 @@ struct LiveBoardHomeScreen: View {
         StrataToolsPage(tools: [
             .init(id: "runtimes", title: "Runtime Manager", detail: "Guests · Files · Backups · Signing", symbol: "shippingbox.fill", action: { runtimeSetup = true }),
             .init(id: "interface", title: "Interface", detail: "iOS Home Screen", symbol: "square.grid.3x3.fill", action: openInterface),
-            .init(id: "refresh", title: "Automatic refresh", detail: toolsRefresh.enabled ? "Every \(toolsRefresh.days) days" : "Schedule & refresh apps", symbol: "arrow.triangle.2.circlepath", action: { refreshSetup = true }),
+            .init(id: "refresh", title: "Sideload & Refresh", detail: toolsRefresh.installedExpiry.map { $0 > Date() ? StrataRefreshPolicy.timeLeft(now: Date(), expiry: $0) + " left" : "Expired" } ?? "Install & refresh apps", symbol: "arrow.triangle.2.circlepath", action: { refreshSetup = true }),
             .init(id: "framegen", title: "Frame Generation", detail: "2× Metal · experimental", symbol: "square.3.layers.3d", action: { frameGenApp = nil; frameGenSetup = true }),
             .init(id: "sources", title: "lc.tabView.sources".loc, detail: secondaryInstance ? "Manage in primary instance" : "Discover & install", symbol: "books.vertical", disabled: secondaryInstance, action: { openTab(.sources) }),
             .init(id: "tweaks", title: "lc.tabView.tweaks".loc, detail: secondaryInstance ? "Manage in primary instance" : "App extensions", symbol: "wrench.and.screwdriver", disabled: secondaryInstance, action: { openTab(.tweaks) }),

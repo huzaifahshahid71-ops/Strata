@@ -3,6 +3,14 @@ import BackgroundTasks
 import Network
 import UserNotifications
 
+/// What one refresh covers.
+enum StrataRefreshScope: Equatable {
+    case all, strata, app(String)
+    func covers(_ id: String?) -> Bool {
+        switch self { case .all: return true; case .strata: return id == nil; case .app(let app): return app == id }
+    }
+}
+
 /// Refreshes Strata without being asked: when it opens, when the VPN connects while it is open, and in the
 /// background when iOS allows it. It only asks for something when it can't do it alone.
 @MainActor final class StrataAutoRefresh: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
@@ -19,6 +27,8 @@ import UserNotifications
     private var lastPrompt: Date?
     var installedExpiry: Date? { StrataRefreshExpiry.installedExpiry() }
     @Published private(set) var busy = false
+    /// What the running refresh covers.
+    @Published private(set) var scope = StrataRefreshScope.all
     @Published private(set) var status: String
     private var token: UUID?
     private var watchdog: Task<Void, Never>?
@@ -28,7 +38,7 @@ import UserNotifications
     private let network = NWPathMonitor()
     private var path: NWPath?
     /// A refresh that waits for the VPN, which was just asked to connect.
-    private var resume: (until: Date, interactive: Bool)?
+    private var resume: (until: Date, interactive: Bool, scope: StrataRefreshScope)?
     /// The refresh had to wait for mobile data to be turned off, so it has to be turned on again afterwards.
     private var mobileDataPaused = false
     var enabled: Bool { defaults.object(forKey: "StrataAutoRefreshEnabled") as? Bool ?? true }
@@ -163,7 +173,7 @@ import UserNotifications
         if let resume, !busy {
             self.resume = nil
             guard resume.until > Date() else { return }
-            Task { await finishConnecting(interactive: resume.interactive) }
+            Task { await finishConnecting(interactive: resume.interactive, scope: resume.scope) }
             return
         }
         Task { _ = await refreshIfDue(background: false) }
@@ -258,14 +268,14 @@ import UserNotifications
         let hours = Int(expiry.timeIntervalSinceNow / 3600)
         reminderMessage = hours > 0 ? "Strata stops opening in about \(hours) hour\(hours == 1 ? "" : "s")." : "Strata's signature is about to expire."
         if !nativeReady { reminderMessage += " Sign in and pair once, then it refreshes itself." }
-        else if cellularBlocked { reminderMessage += " Connect to Wi-Fi, or allow mobile data in Settings → Refresh." }
+        else if cellularBlocked { reminderMessage += " Connect to Wi-Fi, or allow mobile data under Sideload & Refresh." }
         else if mobileOnly && StrataVPN.usesWireGuard { reminderMessage += " Connect to Wi-Fi, then tap Refresh." }
         else if mobileOnly && !shortcutHandlesMobileData { reminderMessage += " Connect to Wi-Fi, or tap Refresh and turn mobile data off for a moment when Strata asks." }
         else { reminderMessage += StrataVPN.usesWireGuard ? (StrataVPN.canTurnOnWireGuard ? " Refresh connects WireGuard and does the rest." : " Turn on WireGuard, then tap Refresh.") : StrataVPN.usesLocalDevVPN ? " Refresh connects LocalDevVPN and does the rest." : " Set up the VPN in Settings → Refresh." }
         lastPrompt = Date(); showReminder = true
     }
     func snooze() { defaults.set(Date().addingTimeInterval(6 * 3600).timeIntervalSince1970, forKey: "StrataRefreshSnoozedUntil") }
-    /// Why a background refresh didn't happen, for Settings → Refresh.
+    /// Why a background refresh didn't happen, for the Sideload & Refresh page.
     private func noteMissed(tunnel: Bool, prepared: Bool) {
         let reason: String
         if !nativeReady { reason = "Strata isn't signed in and paired yet." }
@@ -287,7 +297,7 @@ import UserNotifications
     func launchRefreshShortcut() {
         showReminder = false
         guard defaults.bool(forKey: "StrataVPNAutomationSetupConfirmed") else {
-            setStatus("Set up the Shortcut in Refresh settings first.")
+            setStatus("Add the daily automation first, under Set up once.")
             NotificationCenter.default.post(name: Notification.Name("StrataOpenRefreshSetup"), object: nil)
             return
         }
@@ -304,23 +314,23 @@ import UserNotifications
 
     // MARK: Refreshing
 
-    /// The Refresh button.
-    func run() {
+    /// The Refresh buttons.
+    func run(_ scope: StrataRefreshScope = .all) {
         guard !busy else { return }
         guard !anotherRefreshRunning else { setStatus("A scheduled Shortcut refresh is already active."); return }
-        guard nativeReady else { setStatus("Set up Apple Account & Signing first: sign in and make a pairing file."); return }
+        guard nativeReady else { setStatus("Sign in and pair this iPhone first, under Set up once."); return }
         guard !cellularBlocked else { setStatus("Waiting for Wi-Fi. Allow mobile data below to refresh without it."); return }
-        connectAndStart(interactive: true)
+        connectAndStart(interactive: true, scope: scope)
     }
     /// Turns the VPN on first when it is off, and comes straight back: LocalDevVPN has a link for that, WireGuard needs the
-    /// Shortcut from Settings → Refresh → VPN. Without it the refresh waits for a while until WireGuard was turned on.
-    private func connectAndStart(interactive: Bool) {
+    /// Shortcut from the VPN page. Without it the refresh waits for a while until WireGuard was turned on.
+    private func connectAndStart(interactive: Bool, scope: StrataRefreshScope) {
         Task { @MainActor in
             var on = Self.vpnConnected()
             if !on { on = await Self.tunnelReachable() }
-            if on { if !busy { start(interactive: interactive) }; return }
+            if on { if !busy { start(interactive: interactive, scope: scope) }; return }
             if StrataVPN.usesWireGuard {
-                resume = (Date().addingTimeInterval(300), interactive)
+                resume = (Date().addingTimeInterval(300), interactive, scope)
                 if StrataVPN.canTurnOnWireGuard {
                     setStatus("Connecting WireGuard…")
                     if await StrataVPN.turnOnWireGuard() { return }
@@ -329,7 +339,7 @@ import UserNotifications
                 return
             }
             setStatus("Connecting LocalDevVPN…")
-            resume = (Date().addingTimeInterval(120), interactive)
+            resume = (Date().addingTimeInterval(120), interactive, scope)
             let link = URL(string: "localdevvpn://enable?scheme=\(LCUtils.appUrlScheme() ?? "livecontainer")")!
             guard await UIApplication.shared.open(link) else {
                 resume = nil
@@ -344,12 +354,12 @@ import UserNotifications
         setStatus("The Shortcut “\(StrataVPN.switchName)” didn't work. Turn on “Strata” in the WireGuard app, or set the Shortcut up again under VPN.")
     }
     /// Back from the VPN app.
-    private func finishConnecting(interactive: Bool) async {
+    private func finishConnecting(interactive: Bool, scope: StrataRefreshScope) async {
         guard await Self.tunnelAnswers(within: 20) || Self.vpnConnected() else {
-            setStatus("\(StrataVPN.nameAtStart) didn't connect. Open it, turn it on, then come back: Strata refreshes when it's due, or tap Refresh now.")
+            setStatus("\(StrataVPN.nameAtStart) didn't connect. Open it, turn it on, then come back: Strata refreshes when it's due, or tap Refresh All.")
             return
         }
-        if !busy && !anotherRefreshRunning { start(interactive: interactive) }
+        if !busy && !anotherRefreshRunning { start(interactive: interactive, scope: scope) }
     }
     /// A Shortcut refreshed Strata.
     func refreshedElsewhere(_ message: String) {
@@ -358,14 +368,17 @@ import UserNotifications
         planReminders(); schedule()
     }
     /// `interactive` may also sign Strata again, which closes it, so that never happens by itself.
-    private func start(interactive: Bool) {
+    private func start(interactive: Bool, scope wanted: StrataRefreshScope = .all) {
+        // On mobile data, or with a signature that is already waiting, everything takes the same way in two steps.
+        scope = mobileOnly || StrataPreparedRefresh.current() != nil ? .all : wanted
+        let scope = self.scope
         busy = true
-        defaults.set(Date(), forKey: "StrataRefreshLastAttempt")
+        if scope.covers(nil) { defaults.set(Date(), forKey: "StrataRefreshLastAttempt") }
         // Signing Strata again takes longer than renewing its profiles.
         let limit = interactive ? 300.0 : 90.0
         defaults.set(Date().timeIntervalSince1970 + limit + 30, forKey: "StrataNativeRefreshRunningUntil")
         let current = UUID(); token = current
-        setStatus("Refreshing Strata…")
+        setStatus("Refreshing…")
         watchdog = Task { @MainActor in
             do { try await Task.sleep(nanoseconds: UInt64(limit * 1_000_000_000)) } catch { return }
             guard self.token == current else { return }
@@ -373,7 +386,7 @@ import UserNotifications
         }
         operation = Task { @MainActor in
             var failure: String?, message = ""
-            do { message = try await StrataAppleAccount.shared.runRefresh(interactive: interactive) }
+            do { message = try await StrataAppleAccount.shared.runRefresh(scope, interactive: interactive) }
             catch { failure = error.localizedDescription; if error is StrataMobileDataError { self.mobileDataPaused = true } }
             guard self.token == current else { return }
             self.complete(error: failure, success: message)
@@ -390,7 +403,8 @@ import UserNotifications
         token = nil; watchdog?.cancel(); watchdog = nil; operation = nil; busy = false
         defaults.removeObject(forKey: "StrataNativeRefreshRunningUntil")
         if let error { setStatus(error) }
-        else { defaults.set(Date(), forKey: "StrataRefreshLastSuccess"); showReminder = false
+        else {
+            if scope.covers(nil) { defaults.set(Date(), forKey: "StrataRefreshLastSuccess"); showReminder = false }
             if mobileDataPaused {
                 mobileDataPaused = false
                 if !mobileOnly { Self.notifyNow("Strata is refreshed", "You can turn mobile data on again.") }
@@ -415,6 +429,8 @@ struct StrataRefreshChecklist: View {
     @State private var background = false
     @State private var notifications = UNAuthorizationStatus.notDetermined
     @State private var automationRan: Date?
+    /// Every step that isn't optional is done.
+    var complete = Binding.constant(false)
     var body: some View {
         Group {
             NavigationLink { StrataAppleAccountView() } label: { row(refresh.nativeReady || apple.signedIn, "Signed in with your Apple ID", "Sign in with your Apple ID") }
@@ -456,65 +472,6 @@ struct StrataRefreshChecklist: View {
         // Written by the Shortcut's first step, so it shows whether the automation really runs.
         automationRan = LCUtils.appGroupUserDefault.object(forKey: "StrataAutomationLastRun") as? Date
         notifications = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
-    }
-}
-
-struct StrataAutoRefreshSettings: View {
-    @ObservedObject private var refresh = StrataAutoRefresh.shared
-    @AppStorage("StrataAutoRefreshEnabled", store: LCUtils.appGroupUserDefault) private var enabled = true
-    @AppStorage("StrataAutoRefreshDays", store: LCUtils.appGroupUserDefault) private var days = 3
-    @AppStorage("StrataAutoRefreshCellular", store: LCUtils.appGroupUserDefault) private var cellular = true
-    @AppStorage("StrataRefreshReminders", store: LCUtils.appGroupUserDefault) private var reminders = true
-    @AppStorage("StrataVPNAutomationSetupConfirmed", store: LCUtils.appGroupUserDefault) private var automationReady = false
-    @State private var setup = false
-    @ObservedObject private var account = StrataAppleAccount.shared
-    var body: some View {
-        Form {
-            Section {
-                if let date = refresh.installedExpiry { value("Strata works until", date) }
-                if enabled { value("Next automatic refresh", max(refresh.nextDue, .now)) }
-                if let date = refresh.lastSuccess { value("Last refresh", date) }
-                Text(refresh.status).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled).accessibilityIdentifier("refresh.status")
-                if refresh.nativeReady {
-                    if account.refreshing { ProgressView(value: account.refreshProgress); Text(account.status).font(.footnote).foregroundStyle(.secondary) }
-                    Button(refresh.busy ? "Refreshing…" : "Refresh now") { refresh.run() }.disabled(refresh.busy).accessibilityIdentifier("refresh.now")
-                    if automationReady { Button("Refresh with the Shortcut") { refresh.launchRefreshShortcut() }.disabled(refresh.busy) }
-                } else {
-                    NavigationLink { StrataAppleAccountView() } label: { Label("Set up refresh: sign in and pair", systemImage: "person.crop.circle.badge.exclamationmark") }
-                }
-                if refresh.busy { Button("Cancel refresh", role: .cancel) { refresh.cancel(message: "Refresh cancelled.") } }
-            } footer: { Text(StrataVPN.usesWireGuard ? (StrataVPN.canTurnOnWireGuard ? "Refresh now turns WireGuard on by itself when it is off." : "Turn on “Strata” in WireGuard first, or let Strata do it: see VPN below.") : StrataVPN.usesLocalDevVPN ? "Refresh now turns LocalDevVPN on by itself when it is off." : "Set up the VPN below first.") }
-            Section {
-                StrataRefreshChecklist { setup = true }
-            } header: { Text("Set up once") } footer: {
-                Text("With all of these done there is nothing left to do. The daily automation matters most: it refreshes Strata even if you never open it" + (StrataVPN.usesLocalDevVPN ? ", with the VPN off and on mobile data." : StrataVPN.usesWireGuard ? ", with the VPN off. After a day on mobile data it finishes when the iPhone joins Wi-Fi." : "."))
-            }
-            Section {
-                Toggle("Refresh automatically", isOn: $enabled).accessibilityIdentifier("refresh.automatic")
-                Picker("Refresh every", selection: $days) {
-                    ForEach(1...5, id: \.self) { value in Text(value == 1 ? "1 day" : "\(value) days").tag(value) }
-                }
-                Toggle("Use mobile data too", isOn: $cellular)
-                Toggle("Remind me before Strata expires", isOn: $reminders).accessibilityIdentifier("refresh.reminders")
-            } header: { Text("Options") } footer: {
-                Text("A refresh uses little data. " + (StrataVPN.usesWireGuard ? "On mobile data Strata gets the new signature ready and gives it to iOS on the next Wi-Fi." : "iOS usually accepts the new signature only while mobile data is off for a few seconds: the automation does that by itself, otherwise Strata asks you or finishes on the next Wi-Fi.") + "\n\nReminders come 2 days, 1 day and 3 hours before Strata expires, and only if refreshing didn't work by then.")
-            }
-        }
-        .navigationTitle("Refresh").navigationBarTitleDisplayMode(.inline)
-        .onAppear { refresh.reloadStatus() }
-        .sheet(isPresented: $setup) { StrataVPNAutomationGuide {
-            LCUtils.appGroupUserDefault.set(StrataAutoRefresh.shortcutName, forKey: "StrataRefreshShortcutName")
-            automationReady = true; enabled = true; refresh.settingsChanged(); setup = false
-        } }
-        .onChange(of: enabled) { _ in refresh.settingsChanged() }
-        .onChange(of: days) { _ in refresh.settingsChanged() }
-        .onChange(of: cellular) { _ in refresh.settingsChanged() }
-        .onChange(of: reminders) { on in if on { StrataAutoRefresh.allowNotifications() }; refresh.planReminders() }
-    }
-    private func value(_ title: String, _ date: Date) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(.subheadline).foregroundStyle(.secondary)
-            Text(date.formatted(date: .complete, time: .shortened))
-        }
+        complete.wrappedValue = (refresh.nativeReady || apple.signedIn) && paired && vpnReady && (notifications == .authorized || notifications == .provisional) && automationRan != nil
     }
 }

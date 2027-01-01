@@ -42,7 +42,7 @@ extension LiveBoardHomeLayout.Widget.Kind {
         let left = expiry.timeIntervalSince(now), hours = Int(left / 3600)
         // A free account signs for 7 days, a paid one for a year.
         let whole: Double = left > 8 * 86_400 ? 365 * 86_400 : 7 * 86_400
-        let value = left <= 0 ? "Expired" : hours < 1 ? "\(max(1, Int(left / 60))) min" : hours < 48 ? "\(hours) h" : "\(hours / 24) days"
+        let value = left <= 0 ? "Expired" : hours < 1 ? "\(max(1, Int(left / 60))) min" : hours < 48 ? "\(hours) h" : StrataRefreshPolicy.timeLeft(now: now, expiry: expiry)
         return Fact(symbol: "arrow.triangle.2.circlepath", title: "Refresh", value: value, detail: left <= 0 ? "Refresh Strata now" : "until " + expiry.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute()),
                     fraction: min(1, max(0, left / whole)), color: left < 86_400 ? .red : left < 2 * 86_400 ? .orange : .green)
     }

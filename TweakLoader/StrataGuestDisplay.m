@@ -105,7 +105,6 @@ API_AVAILABLE(ios(27.0))
 @property(nonatomic) BOOL idleTimer, portraitOnly, phoneOff;
 @property(nonatomic) int zoom;
 @property(nonatomic) NSString *resolution;
-@property(nonatomic) CGFloat lines;
 @property(nonatomic) CGSize stageSize, displaySize;
 @property(nonatomic) NSHashTable<UIWindow *> *placed;
 /// What the app is told: the expected size while it starts, then the real one.
@@ -166,15 +165,17 @@ API_AVAILABLE(ios(27.0))
 - (void)connect:(UIWindowScene *)scene {
     if (self.window) return;
     self.scene = scene;
-    self.lines = StrataLinesFor(scene.screen, self.resolution);
-    StrataUseBestMode(scene.screen, self.lines);
+    StrataUseBestMode(scene.screen, self.resolution);
     __weak typeof(self) weakGuest = self;
     StrataPhoneCover.shared.changed = ^(BOOL covering) { [weakGuest hideSource:covering]; };
     UIViewController *controller = [UIViewController new];
-    controller.view.backgroundColor = UIColor.blackColor; controller.view.clipsToBounds = YES;
-    self.stage = [UIView new]; [controller.view addSubview:self.stage];
+    controller.view.backgroundColor = UIColor.blackColor;
     self.window = [[UIWindow alloc] initWithWindowScene:scene];
+    self.window.backgroundColor = UIColor.blackColor;
     self.window.rootViewController = controller; self.window.hidden = NO;
+    // Straight in the window, not in the root view: with some games (Unreal Engine) the picture was cut off as wide as the
+    // display is high, as if the root view had a portrait shape.
+    self.stage = [UIView new]; [self.window addSubview:self.stage];
     self.idleTimer = UIApplication.sharedApplication.idleTimerDisabled; UIApplication.sharedApplication.idleTimerDisabled = YES;
     if (!self.portraitOnly) {
         [StrataGuestMainScene() requestGeometryUpdateWithPreferences:[[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:UIInterfaceOrientationMaskLandscape] errorHandler:^(NSError *error) {}];
@@ -210,13 +211,15 @@ API_AVAILABLE(ios(27.0))
     if (self.phoneOff) [StrataPhoneCover.shared followScene:source.windowScene source:source];
     // iOS gives the display's scene the app's shape at first, so the size comes from the screen itself.
     CGRect screen = self.window.windowScene.screen.bounds;
+    if (!CGAffineTransformIsIdentity(self.window.transform)) self.window.transform = CGAffineTransformIdentity;
     if (!CGRectEqualToRect(self.window.frame, screen)) self.window.frame = screen;
+    if (self.window.subviews.lastObject != self.stage) [self.window bringSubviewToFront:self.stage];
     CGSize phone = StrataPhoneSize(source.windowScene), display = screen.size;
     if (phone.width < 1 || display.width < 1 || display.height < 1) return;
     StrataPhoneCover.shared.phone = phone;
     CGSize size = CGSizeZero; CGFloat pixelScale = 0;
     if (phone.width >= phone.height) {
-        StrataDisplayLayout layout = StrataLayoutForDisplay(StrataPixels(self.window.windowScene.screen), UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad, self.zoom, self.lines);
+        StrataDisplayLayout layout = StrataLayoutForDisplay(StrataPixels(self.window.windowScene.screen), UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad, self.zoom, StrataLinesFor(self.window.windowScene.screen, self.resolution));
         size = layout.size; pixelScale = layout.scale;
     }
     if (!CGSizeEqualToSize(size, self.size) || fabs(pixelScale - self.scale) > 0.001) { self.size = size; self.scale = pixelScale; [self sizeChanged]; }
@@ -240,13 +243,33 @@ API_AVAILABLE(ios(27.0))
         [self hideSource:StrataPhoneCover.shared.covering];
         self.stageSize = CGSizeZero;
     }
-    if (CGSizeEqualToSize(self.stageSize, size) && CGSizeEqualToSize(self.displaySize, display)) return;
+    [self reportFrom:source];
+    if (CGSizeEqualToSize(self.stageSize, size) && CGSizeEqualToSize(self.displaySize, display) && CGSizeEqualToSize(self.portal.bounds.size, size)) return;
     self.stageSize = size; self.displaySize = display;
     CGFloat fit = MIN(display.width / size.width, display.height / size.height);
     self.stage.transform = CGAffineTransformIdentity; self.stage.bounds = (CGRect){CGPointZero, size};
     self.portal.frame = self.stage.bounds;
     self.stage.transform = CGAffineTransformMakeScale(fit, fit);
     self.stage.center = CGPointMake(display.width / 2, display.height / 2);
+}
+/// The measurements of the last app on a display, in Strata's Documents: sizes only, written when they change.
+- (void)reportFrom:(UIWindow *)source {
+    UIWindowScene *scene = self.window.windowScene;
+    NSMutableString *text = [NSMutableString stringWithFormat:@"%@\nDisplay %@ pixels %@, scene %@, turned %ld, window %@, root %@\nPicture %@ of %@, portal %@\nApp told %@ at %.4f, scene %@, turned %ld\n",
+        NSBundle.mainBundle.bundleIdentifier, NSStringFromCGRect(scene.screen.bounds), NSStringFromCGSize(StrataPixels(scene.screen)), NSStringFromCGRect(scene.coordinateSpace.bounds), (long)scene.effectiveGeometry.interfaceOrientation,
+        NSStringFromCGRect(self.window.frame), NSStringFromCGRect(self.window.rootViewController.view.frame), NSStringFromCGRect(self.stage.frame), NSStringFromCGRect(self.stage.bounds), NSStringFromCGRect(self.portal.frame),
+        NSStringFromCGSize(self.size), self.scale, NSStringFromCGRect(source.windowScene.coordinateSpace.bounds), (long)source.windowScene.effectiveGeometry.interfaceOrientation];
+    UIView *view = source;
+    for (int depth = 0; view && depth < 8; depth++) {
+        [text appendFormat:@"  %@ %@ of %@%@\n", view.class, NSStringFromCGRect(view.frame), NSStringFromCGRect(view.bounds), view.clipsToBounds ? @" clips" : @""];
+        UIView *next = nil; // the largest view inside
+        for (UIView *inner in view.subviews) if (!inner.hidden && inner.bounds.size.width * inner.bounds.size.height >= next.bounds.size.width * next.bounds.size.height) next = inner;
+        view = next;
+    }
+    static NSString *last; const char *home = getenv("LC_HOME_PATH");
+    if (!home || [text isEqualToString:last]) return;
+    last = text;
+    [text writeToFile:[@(home) stringByAppendingPathComponent:@"Documents/External Display.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 /// While the iPhone's screen is black, the picture is drawn for the display only.
 - (void)hideSource:(BOOL)hide {
@@ -285,9 +308,9 @@ BOOL StrataGuestDisplayInstall(void) {
     if (@available(iOS 27.0, *)) {
         NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
         id enabled = [defaults objectForKey:@"StrataExternalDisplay"];
-        // Full memory is a choice; the standard way runs apps beside Strata, which then looks after the display. Apps that
-        // still open in this process (HostJIT, for example) are mirrored by iOS.
-        if (![defaults boolForKey:@"StrataExternalFullMemory"] || (enabled && ![enabled boolValue]) || !NSClassFromString(@"_UIPortalView") || !StrataHookScene()) return NO;
+        // The standard way: the app takes Strata's place, with all of the memory, and looks after the display itself.
+        // Beside Strata is a choice; Strata looks after the display then.
+        if ([defaults boolForKey:@"StrataExternalBeside"] || (enabled && ![enabled boolValue]) || !NSClassFromString(@"_UIPortalView") || !StrataHookScene()) return NO;
         StrataGuestDisplay *display = StrataGuestDisplay.shared;
         id off = [defaults objectForKey:@"StrataPhoneScreenOff"]; display.phoneOff = !off || [off boolValue];
         NSString *zoom = [defaults stringForKey:@"StrataExternalZoom"];

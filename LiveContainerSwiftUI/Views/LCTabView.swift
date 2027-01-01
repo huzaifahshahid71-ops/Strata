@@ -30,7 +30,7 @@ struct LCTabView: View {
             Button("Refresh") { refreshReminder.refreshFromReminder() }
             Button("Later", role: .cancel) { refreshReminder.snooze() }
         } message: { Text(refreshReminder.reminderMessage) }
-        .sheet(isPresented: $refreshSetup) { NavigationView { StrataAutoRefreshSettings().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { refreshSetup = false } } } } }
+        .sheet(isPresented: $refreshSetup) { NavigationView { StrataSideloadView().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { refreshSetup = false } } } } }
         .fullScreenCover(isPresented: $welcome) { StrataWelcomeView { welcome = false } }
         .onReceive(NotificationCenter.default.publisher(for: .strataOpenWelcome)) { _ in DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { welcome = true } }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("StrataOpenRefreshSetup"))) { _ in DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { refreshSetup = true } }

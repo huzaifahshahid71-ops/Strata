@@ -169,7 +169,7 @@ public struct StrataRefreshTextGateIntent: AppIntent {
         d.set(StrataNativeRefreshLink.vpnConnected(), forKey: "StrataVPNConnectedBefore")
         guard await StrataAutomationNetwork.allowed() else {
             d.removeObject(forKey: "StrataRefreshRequestedUntil")
-            return .result(value: skip("it waits for Wi-Fi, because mobile data is turned off in Strata's Refresh settings"))
+            return .result(value: skip("it waits for Wi-Fi, because mobile data is turned off in Strata under Sideload & Refresh"))
         }
         return .result(value: "RUN")
     }

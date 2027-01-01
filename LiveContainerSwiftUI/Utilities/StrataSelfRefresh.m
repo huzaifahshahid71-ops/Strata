@@ -395,4 +395,66 @@ static NSSet<NSString *> *StrataInstalledProfileUUIDs(struct MisagentClientHandl
     return ok;
 }
 
++ (NSDictionary<NSString *, NSData *> *)installedApps:(NSArray<NSString *> *)identifiers icons:(NSSet<NSString *> *)icons
+                                          pairingFile:(NSString *)pairingPath address:(NSString *)address port:(uint16_t)port error:(NSError **)error {
+    if (!identifiers.count) return @{};
+    struct AdapterHandle *adapter = NULL; struct RsdHandshakeHandle *handshake = NULL;
+    if (!StrataOpenTunnel(pairingPath, address, port, &adapter, &handshake, error)) return nil;
+    NSMutableDictionary<NSString *, NSData *> *found = nil;
+    struct InstallationProxyClientHandle *installer = NULL;
+    struct SpringBoardServicesClientHandle *springboard = NULL;
+    do {
+        if (StrataIdeviceFailed(installation_proxy_connect_rsd(adapter, handshake, &installer), @"Opening the installer", error)) break;
+        NSUInteger wanted = identifiers.count;
+        const char **names = calloc(wanted, sizeof(char *));
+        for (NSUInteger i = 0; i < wanted; i++) names[i] = identifiers[i].UTF8String;
+        void *list = NULL; size_t count = 0;
+        struct IdeviceFfiError *failure = installation_proxy_get_apps(installer, NULL, names, wanted, &list, &count);
+        free(names);
+        if (StrataIdeviceFailed(failure, @"Reading the installed apps", error)) break;
+        found = [NSMutableDictionary dictionary];
+        plist_t *apps = list;
+        for (size_t i = 0; i < count; i++) {
+            plist_t value = plist_dict_get_item(apps[i], "CFBundleIdentifier");
+            char *text = NULL;
+            if (value) plist_get_string_val(value, &text);
+            NSString *identifier = text ? @(text) : nil;
+            if (text) plist_mem_free(text);
+            if ([identifiers containsObject:identifier ?: @""]) found[identifier] = NSData.data;
+        }
+        if (apps) idevice_plist_array_free(apps, count);
+        // Icons are only decoration: without them the list is still right.
+        NSArray *pictures = [found.allKeys filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSString *key, NSDictionary *bindings) { return [icons containsObject:key]; }]];
+        if (!pictures.count || StrataIdeviceFailed(springboard_services_connect_rsd(adapter, handshake, &springboard), @"Reading icons", NULL)) break;
+        for (NSString *identifier in pictures) {
+            void *bytes = NULL; size_t length = 0;
+            if (StrataIdeviceFailed(springboard_services_get_icon(springboard, identifier.UTF8String, &bytes, &length), @"Reading an icon", NULL) || !bytes) continue;
+            found[identifier] = [NSData dataWithBytes:bytes length:length];
+            idevice_data_free(bytes, length);
+        }
+    } while (0);
+    if (springboard) springboard_services_free(springboard);
+    if (installer) installation_proxy_client_free(installer);
+    if (handshake) rsd_handshake_free(handshake);
+    if (adapter) adapter_free(adapter);
+    return found;
+}
+
++ (BOOL)deleteApp:(NSString *)identifier pairingFile:(NSString *)pairingPath address:(NSString *)address port:(uint16_t)port error:(NSError **)error {
+    NSString *own = NSBundle.mainBundle.bundleIdentifier;
+    if (!identifier.length || !own.length || [identifier isEqualToString:own] || [identifier hasPrefix:[own stringByAppendingString:@"."]]) {
+        if (error) *error = StrataRefreshError(@"Strata can't delete itself.");
+        return NO;
+    }
+    struct AdapterHandle *adapter = NULL; struct RsdHandshakeHandle *handshake = NULL;
+    struct InstallationProxyClientHandle *installer = NULL;
+    if (!StrataOpenTunnel(pairingPath, address, port, &adapter, &handshake, error)) return NO;
+    BOOL ok = !StrataIdeviceFailed(installation_proxy_connect_rsd(adapter, handshake, &installer), @"Opening the installer", error) &&
+              !StrataIdeviceFailed(installation_proxy_uninstall(installer, identifier.UTF8String, NULL), @"Deleting the app", error);
+    if (installer) installation_proxy_client_free(installer);
+    if (handshake) rsd_handshake_free(handshake);
+    if (adapter) adapter_free(adapter);
+    return ok;
+}
+
 @end

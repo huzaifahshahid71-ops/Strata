@@ -9,6 +9,8 @@ NS_ASSUME_NONNULL_BEGIN
 /// Shared app groups the app's main program asks for in its signature. `mentioned` is set when it doesn't ask but
 /// has the usual name of one ("group." and its bundle ID) in its code. Never fails: no finding means nothing known.
 + (NSArray<NSString *> *)appGroupsOfIPA:(NSURL *)ipa info:(NSDictionary *)info mentioned:(BOOL *)mentioned;
+/// The app's icon as it is in the package, or nil when it has none outside its asset catalog.
++ (nullable NSData *)iconOfIPA:(NSURL *)ipa info:(NSDictionary *)info;
 /// Unpacks into `directory` and returns the .app inside its Payload folder.
 + (nullable NSURL *)unpackIPA:(NSURL *)ipa into:(NSURL *)directory progress:(void (^)(double fraction))progress error:(NSError **)error;
 /// Packs `directory`/Payload into `ipa`, uncompressed (it is only sent to this iPhone).

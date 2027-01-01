@@ -264,13 +264,13 @@ class LCAppModel: ObservableObject, Hashable {
         if builtInJIT && classicMode != 0 {
             throw "Built-in JIT requires normal compatibility mode. Turn off Classic Mode for this app, then retry."
         }
-        let preferredMultitask = hostJIT ? false : (classicMode == 0 ? (multitask ?? (builtInJIT ? false : shouldLaunchInMultitaskMode)) : false)
+        let preferredMultitask = hostJIT ? false : (classicMode == 0 ? (multitask ?? (builtInJIT || StrataExternalDisplay.needsFullApp ? false : shouldLaunchInMultitaskMode)) : false)
         // Keep the JIT target alive in a full-screen guest when normal presentation is requested.
         let fullScreenJIT = builtInJIT && !hostJIT && !preferredMultitask
         // Seamless switching: run each app in its own process, full screen, so switching brings its
         // window to the front instead of relaunching Strata. Explicit in-process requests (HostJIT,
         // Classic Mode, Request Game Mode = multitask false) keep the old path.
-        let seamless = (StrataExternalDisplay.needsSeparateProcess || (LCUtils.appGroupUserDefault.object(forKey: "StrataSeamlessSwitching") as? Bool ?? false))
+        let seamless = !StrataExternalDisplay.needsFullApp && (StrataExternalDisplay.needsSeparateProcess || (LCUtils.appGroupUserDefault.object(forKey: "StrataSeamlessSwitching") as? Bool ?? false))
             && !hostJIT && classicMode == 0 && multitask == nil && !preferredMultitask
             // The built-in SideStore lives inside Strata and can't run in a LiveProcess.
             && bundleIdOverride == nil && !(appInfo is BuiltInSideStoreAppInfo)

@@ -102,6 +102,36 @@ static NSDictionary *StrataProgramEntitlements(NSData *program) {
     return result;
 }
 
++ (NSData *)iconOfIPA:(NSURL *)ipa info:(NSDictionary *)info {
+    NSMutableArray<NSString *> *names = [NSMutableArray array];
+    for (NSString *key in @[@"CFBundleIcons", @"CFBundleIcons~ipad"]) {
+        NSDictionary *icons = info[key];
+        NSDictionary *primary = [icons isKindOfClass:NSDictionary.class] ? icons[@"CFBundlePrimaryIcon"] : nil;
+        NSArray *files = [primary isKindOfClass:NSDictionary.class] ? primary[@"CFBundleIconFiles"] : nil;
+        if ([files isKindOfClass:NSArray.class]) [names addObjectsFromArray:files];
+    }
+    if ([info[@"CFBundleIconFiles"] isKindOfClass:NSArray.class]) [names addObjectsFromArray:info[@"CFBundleIconFiles"]];
+    if ([info[@"CFBundleIconFile"] isKindOfClass:NSString.class]) [names addObject:info[@"CFBundleIconFile"]];
+    struct archive *reader = names.count ? StrataOpenArchive(ipa) : NULL;
+    if (!reader) return nil;
+    NSData *best = nil;
+    struct archive_entry *entry;
+    int status;
+    while ((status = archive_read_next_header(reader, &entry)) >= ARCHIVE_WARN && status != ARCHIVE_EOF) {
+        NSArray<NSString *> *parts = StrataEntryPath(entry).pathComponents;
+        if (parts.count != 3 || ![parts[0] isEqualToString:@"Payload"] || ![parts[1].pathExtension isEqualToString:@"app"] || ![parts[2].pathExtension.lowercaseString isEqualToString:@"png"]) continue;
+        BOOL named = NO;
+        for (id name in names) if ([name isKindOfClass:NSString.class] && [name length] && [parts[2] hasPrefix:[name stringByDeletingPathExtension]]) named = YES;
+        if (!named) continue;
+        NSMutableData *data = [NSMutableData data];
+        char buffer[16384]; la_ssize_t count;
+        while ((count = archive_read_data(reader, buffer, sizeof buffer)) > 0 && data.length < 4 << 20) [data appendBytes:buffer length:count];
+        if (data.length > best.length) best = data;   // the biggest file is the sharpest icon
+    }
+    archive_read_free(reader);
+    return best;
+}
+
 + (NSURL *)unpackIPA:(NSURL *)ipa into:(NSURL *)directory progress:(void (^)(double))progress error:(NSError **)error {
     NSFileManager *fm = NSFileManager.defaultManager;
     [fm removeItemAtURL:directory error:nil];

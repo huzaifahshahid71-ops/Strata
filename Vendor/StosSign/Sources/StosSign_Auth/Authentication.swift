@@ -20,14 +20,18 @@ public final class Authentication {
     
     public static let dateFormatter = ISO8601DateFormatter()
     
+    /// Keyboards and AutoFill like to add a space.
+    static func cleanAppleID(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+
     public static func authenticate(
         appleID unsanitizedAppleID: String,
         password: String,
         anisetteData: AnisetteData,
         smsClientInfo: String? = nil,
+        renewData: (() async -> AnisetteData?)? = nil,
         verificationHandler: ((@escaping (String?) -> Void) async -> Void)? = nil
     ) async throws -> (Account, AppleAPISession) {
-        let sanitizedAppleID = unsanitizedAppleID.lowercased()
+        let sanitizedAppleID = cleanAppleID(unsanitizedAppleID)
         let macOSClientInfo: AnisetteData = .init(machineID: anisetteData.machineID, oneTimePassword: anisetteData.oneTimePassword, localUserID: anisetteData.localUserID, routingInfo: anisetteData.routingInfo, deviceUniqueIdentifier: anisetteData.deviceUniqueIdentifier, deviceSerialNumber: anisetteData.deviceSerialNumber, deviceDescription: smsClientInfo ?? anisetteData.deviceDescription, date: anisetteData.date, locale: anisetteData.locale, timeZone: anisetteData.timeZone)
         
         
@@ -140,14 +144,16 @@ public final class Authentication {
                 dsid: dsid,
                 idmsToken: idmsToken,
                 anisetteData: macOSClientInfo,
+                renewData: renewData,
                 verificationHandler: verificationHandler
             )
             
             return try await authenticate(
                 appleID: unsanitizedAppleID,
                 password: password,
-                anisetteData: anisetteData,
+                anisetteData: await renewData?() ?? anisetteData,   // entering the code took a while
                 smsClientInfo: smsClientInfo,
+                renewData: renewData,
                 verificationHandler: verificationHandler
             )
             
@@ -160,14 +166,16 @@ public final class Authentication {
                 dsid: dsid,
                 idmsToken: idmsToken,
                 anisetteData: macOSClientInfo,
+                renewData: renewData,
                 verificationHandler: verificationHandler
             )
             
             return try await authenticate(
                 appleID: unsanitizedAppleID,
                 password: password,
-                anisetteData: anisetteData,
+                anisetteData: await renewData?() ?? anisetteData,   // entering the code took a while
                 smsClientInfo: smsClientInfo,
+                renewData: renewData,
                 verificationHandler: verificationHandler
             )
             
@@ -213,13 +221,15 @@ public final class Authentication {
                     idmsToken: idmsToken,
                     alreadySent: true,
                     anisetteData: macOSClientInfo,
+                    renewData: renewData,
                     verificationHandler: verificationHandler
                 )
                 return try await authenticate(
                     appleID: unsanitizedAppleID,
                     password: password,
-                    anisetteData: anisetteData,
+                    anisetteData: await renewData?() ?? anisetteData,   // entering the code took a while
                     smsClientInfo: smsClientInfo,
+                    renewData: renewData,
                     verificationHandler: verificationHandler
                 )
             }
@@ -412,11 +422,19 @@ public final class Authentication {
     /// Where to write what Apple answered. Never gets account details.
     public nonisolated(unsafe) static var codeTrace: ((String) -> Void)?
     private nonisolated(unsafe) static var pendingTwoFactor: (dsid: String, idmsToken: String, anisette: AnisetteData)?
+    /// Makes newer one-time data for the same computer. Apple's only works briefly, and entering a code can take minutes.
+    private nonisolated(unsafe) static var renewPending: (() async -> AnisetteData?)?
+    private static func freshPending() async -> (dsid: String, idmsToken: String, anisette: AnisetteData)? {
+        guard let pending = pendingTwoFactor, Date().timeIntervalSince(pending.anisette.date) > 20, let newer = await renewPending?() else { return pendingTwoFactor }
+        guard pendingTwoFactor?.dsid == pending.dsid else { return pendingTwoFactor }   // cancelled meanwhile
+        pendingTwoFactor?.anisette = newer
+        return pendingTwoFactor
+    }
     /// The phone number a text message was sent to; the code is then checked against that number.
     private nonisolated(unsafe) static var smsNumber: Int?
 
     private static func codeRequest(_ path: String, method: String, body: [String: Any]? = nil) async throws -> (Int, [String: Any]) {
-        guard let pending = pendingTwoFactor else { throw AppleAPIError.requiresTwoFactorAuthentication }
+        guard let pending = await freshPending() else { throw AppleAPIError.requiresTwoFactorAuthentication }
         var request = makeTwoFactorCodeRequest(url: URL(string: "https://gsa.apple.com" + path)!, dsid: pending.dsid, idmsToken: pending.idmsToken, anisetteData: pending.anisette)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -444,7 +462,7 @@ public final class Authentication {
 
     @discardableResult
     private static func pushTrustedDeviceCode() async -> Bool {
-        guard let pending = pendingTwoFactor else { return false }
+        guard let pending = await freshPending() else { return false }
         let request = makeTwoFactorCodeRequest(url: URL(string: "https://gsa.apple.com/auth/verify/trusteddevice")!, dsid: pending.dsid, idmsToken: pending.idmsToken, anisetteData: pending.anisette)
         do {
             let (_, response) = try await AppleAPI.shared.session.data(for: request)
@@ -524,13 +542,14 @@ public final class Authentication {
         alreadySent: Bool = false,
         textFirst: Bool = false,
         anisetteData: AnisetteData,
+        renewData: (() async -> AnisetteData?)? = nil,
         verificationHandler: @escaping (@escaping (String?) -> Void) async -> Void
     ) async throws {
         let verifyURL = URL(string: "https://gsa.apple.com/grandslam/GsService2/validate")!
         
-        pendingTwoFactor = (dsid, idmsToken, anisetteData)
+        pendingTwoFactor = (dsid, idmsToken, anisetteData); renewPending = renewData
         smsNumber = nil; trustedNumbers = []
-        defer { pendingTwoFactor = nil; smsNumber = nil }
+        defer { pendingTwoFactor = nil; renewPending = nil; smsNumber = nil }
         codeTrace?(textFirst ? "Apple wants a code by text message" : alreadySent ? "Apple wants a code and says it sent one" : "Apple wants a code from a device")
         await loadTrustedNumbers()
         // "Already sent" codes often don't show up, so ask in every case. When Apple refuses, a text message is left.
@@ -560,7 +579,7 @@ public final class Authentication {
             url: verifyURL,
             dsid: dsid,
             idmsToken: idmsToken,
-            anisetteData: anisetteData
+            anisetteData: await freshPending()?.anisette ?? anisetteData
         )
         verifyRequest.allHTTPHeaderFields?["security-code"] = code
         
@@ -594,8 +613,9 @@ public final class Authentication {
         dsid: String,
         idmsToken: String,
         anisetteData: AnisetteData,
+        renewData: (() async -> AnisetteData?)? = nil,
         verificationHandler: @escaping (@escaping (String?) -> Void) async -> Void
     ) async throws {
-        try await requestTrustedDeviceTwoFactorCode(dsid: dsid, idmsToken: idmsToken, textFirst: true, anisetteData: anisetteData, verificationHandler: verificationHandler)
+        try await requestTrustedDeviceTwoFactorCode(dsid: dsid, idmsToken: idmsToken, textFirst: true, anisetteData: anisetteData, renewData: renewData, verificationHandler: verificationHandler)
     }
 }

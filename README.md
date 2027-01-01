@@ -1,4 +1,4 @@
-# Strata 5.0.3
+# Strata 5.1
 
 A customizable launcher for iPhone and iPad, built on [LiveContainer](https://github.com/LiveContainer/LiveContainer). It runs the apps and games you add inside one app, with nine interfaces, and it signs and refreshes itself.
 
@@ -7,6 +7,14 @@ A customizable launcher for iPhone and iPad, built on [LiveContainer](https://gi
 ## Interfaces
 
 iOS Home, Cinematic, Big Picture, Switchboard, Shelf, Arcade, Cover Flow, Wheel and Theater. All of them work with touch, and the landscape ones with controllers. Categories, artwork and hidden apps are shared between them.
+
+## What's new in 5.1
+
+- Settings → Sideload & Refresh: your apps with their days left, a refresh for each, and installing, all on one page.
+- External displays: full apps with all of Strata's memory, the display's exact pixels, and a render scale from 100% to 20%.
+- Your own picture in Settings.
+
+More in [docs/Strata-5.1.md](docs/Strata-5.1.md).
 
 ## What's new in 5.0.3
 
@@ -43,13 +51,14 @@ The full list, fixes and known limits are in [docs/Strata-5.0.md](docs/Strata-5.
 
 On iOS 27, Strata and the apps you open can fill a display connected by cable or AirPlay in the display's own shape. This is still being worked on:
 
-- AirPlay can be laggy. A cable, or Settings → External Display → Resolution → Full HD, may help.
-- Apps opened beside Strata get less memory than usual (about 6 GB instead of 8 GB on an iPhone with 12 GB). **With Full Memory** in the same settings opens them as full apps, but is newer and less tested.
+- If AirPlay is laggy, lower Settings → External Display → Render scale, for example to 50%.
+- Apps open as full apps, with all the memory iOS gives Strata. **Beside Strata** in the same settings switches faster between apps, but gives them less.
+- Some games can be cut off on a display. Mirroring shows them whole.
 - To go back to plain mirroring, turn it off in Settings → External Display.
 
 ## Install
 
-Get **Strata-5.0.3.ipa** from [Releases](https://github.com/huzaifahshahid71-ops/Strata/releases/latest). It needs signing with your own Apple ID, for example with [iloader](https://github.com/nab138/iloader) or SideStore.
+Get **Strata-5.1.ipa** from [Releases](https://github.com/huzaifahshahid71-ops/Strata/releases/latest). It needs signing with your own Apple ID, for example with [iloader](https://github.com/nab138/iloader) or SideStore.
 
 If you already have Strata, install it **as an update** with the same Apple ID and choose **Keep All Extensions**. Don't delete the old one: your apps and data are inside it.
 

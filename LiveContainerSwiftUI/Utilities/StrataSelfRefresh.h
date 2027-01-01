@@ -36,6 +36,13 @@ applicationIdentifier:(NSString *)applicationIdentifier work:(NSURL *)work error
 /// Uploads and installs the IPA. `replacingStrata`: as an upgrade of Strata, which closes when iOS replaces it.
 + (BOOL)installIPA:(NSURL *)ipa replacingStrata:(BOOL)replacingStrata pairingFile:(NSString *)pairingPath address:(NSString *)address port:(uint16_t)port
           progress:(void (^)(double fraction, NSString *step))progress error:(NSError **)error;
+/// Which of these apps are installed on this iPhone. Each has its icon (PNG) when it is one of `icons`, otherwise empty data.
++ (nullable NSDictionary<NSString *, NSData *> *)installedApps:(NSArray<NSString *> *)identifiers icons:(NSSet<NSString *> *)icons
+                                                   pairingFile:(NSString *)pairingPath address:(NSString *)address port:(uint16_t)port error:(NSError **)error
+    NS_SWIFT_NAME(installedApps(_:icons:pairingFile:address:port:));
+/// Deletes an app and its data from this iPhone. Refuses Strata itself.
++ (BOOL)deleteApp:(NSString *)identifier pairingFile:(NSString *)pairingPath address:(NSString *)address port:(uint16_t)port error:(NSError **)error
+    NS_SWIFT_NAME(deleteApp(_:pairingFile:address:port:));
 @end
 
 NS_ASSUME_NONNULL_END

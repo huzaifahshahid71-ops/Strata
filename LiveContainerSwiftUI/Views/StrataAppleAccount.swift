@@ -15,6 +15,8 @@ struct StrataInstallSigning {
     let expiration: Date?
     let certificateSerials: Set<String>
     let increasedMemory: Bool
+    /// Free accounts get profiles for 7 days, and iOS allows them three apps at a time.
+    var free = false
 
     static let current: StrataInstallSigning = {
         guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
@@ -27,7 +29,8 @@ struct StrataInstallSigning {
         let entitlements = plist["Entitlements"] as? [String: Any] ?? [:]
         return StrataInstallSigning(teamID: (plist["TeamIdentifier"] as? [String])?.first, teamName: plist["TeamName"] as? String,
                                     expiration: plist["ExpirationDate"] as? Date, certificateSerials: Set(serials),
-                                    increasedMemory: entitlements["com.apple.developer.kernel.increased-memory-limit"] as? Bool ?? false)
+                                    increasedMemory: entitlements["com.apple.developer.kernel.increased-memory-limit"] as? Bool ?? false,
+                                    free: (plist["TimeToLive"] as? Int).map { $0 <= 7 } ?? false)
     }()
 
     static func normalize(_ serial: String) -> String {
@@ -99,20 +102,20 @@ enum StrataAnisette {
     /// Whether Apple turned the machine away, not the account. Another route may work then.
     static func refusedMachine(_ error: Error) -> Bool {
         let text = "\(error)"
-        if ["-20970", "-80044", "-80045", "-80046", "-22410", "-22411", "-29003", "-29004", "-45061", "503"].contains(where: text.contains) { return true }
+        if ["-20970", "-80044", "-80045", "-80046", "-22410", "-22411", "-29003", "-29004", "-45061", "invalidAnisetteData", "503"].contains(where: text.contains) { return true }
         // Its error page instead of a reply.
         return (error as? CocoaError)?.code == .propertyListReadCorrupt || (error as? URLError)?.code == .badServerResponse
     }
 
     /// Apple refuses computers whose system is written "macOS", as some servers still do.
-    private static func renamed(_ data: AnisetteData) -> AnisetteData {
+    static func renamed(_ data: AnisetteData) -> AnisetteData {
         AnisetteData(machineID: data.machineID, oneTimePassword: data.oneTimePassword, localUserID: data.localUserID, routingInfo: data.routingInfo,
                      deviceUniqueIdentifier: data.deviceUniqueIdentifier, deviceSerialNumber: data.deviceSerialNumber,
                      deviceDescription: data.deviceDescription.replacingOccurrences(of: "<macOS;", with: "<Mac OS X;"), date: data.date, locale: data.locale, timeZone: data.timeZone)
     }
 
     /// Gets the data from the first route that works. Returns it with that route.
-    static func fetch(routes: [String], newSignIn: Bool = false, report: @escaping (String) -> Void) async throws -> (AnisetteData, String) {
+    static func fetch(routes: [String], newSignIn: Bool = false, keepIdentity: Bool = false, report: @escaping (String) -> Void) async throws -> (AnisetteData, String) {
         var tried: [String] = []
         var lastError: Error?
         for candidate in routes where !tried.contains(candidate) {
@@ -134,10 +137,16 @@ enum StrataAnisette {
                 return (renamed(response.anisette), candidate)
             } catch {
                 lastError = error
-                if saved != nil { forget(url) }   // a stale saved identity is the usual cause; the next attempt provisions fresh
+                if saved != nil, !keepIdentity { forget(url) }   // a stale saved identity is the usual cause; the next attempt provisions fresh
             }
         }
         throw StrataAddonError("The data Apple's sign-in needs couldn't be made (tried \(tried.map(name).joined(separator: ", "))). Last error: \(lastError?.localizedDescription ?? "unknown").")
+    }
+
+    /// Newer one-time data from the same computer, for a sign-in that is waiting for its code. None if that fails.
+    static func renewed(route: String, serial: String) async -> AnisetteData? {
+        guard let data = try? await fetch(routes: [route], keepIdentity: true, report: { _ in }).0, data.deviceSerialNumber == serial else { return nil }
+        return data
     }
 
     /// Only the error's number or name, for the log: never anything about the account.
@@ -148,7 +157,12 @@ enum StrataAnisette {
     }
 
     /// Plain-language version of Apple's sign-in errors.
+    /// With Apple's number, so a screenshot is enough to find out what happened.
     static func explain(_ error: Error) -> String {
+        let text = reason(error), code = code(error)
+        return !(error is AppleAPIError) || text.contains(code) ? text : "\(text) [\(code)]"
+    }
+    private static func reason(_ error: Error) -> String {
         let text = "\(error)"
         if text.contains("incorrectCredentials") || text.contains("-20101") || text.contains("-22406") { return "Apple says the Apple ID or password is wrong." }
         if text.contains("-20209") || text.contains("accountLocked") { return "Apple has locked this Apple ID for security reasons. Unlock it at iforgot.apple.com, then wait before signing in again." }
@@ -161,6 +175,10 @@ enum StrataAnisette {
         }
         if text.contains("-29003") || text.contains("environment mismatch") || text.contains("invalidEndProvisioningData") {
             return "Apple rejected the sign-in data. Try again in a while, or choose another source under Sign-in data."
+        }
+        if text.contains("requiresTwoFactorAuthentication") { return "Signing in was cancelled before a code was entered." }
+        if text.contains("invalidAnisetteData") {
+            return "Apple says the sign-in data is out of date. Turn on Set Automatically in iOS Settings → General → Date & Time, then try again."
         }
         if text.contains("incorrectVerificationCode") { return "The verification code was wrong or expired. Sign in again." }
         return (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
@@ -231,7 +249,7 @@ enum StrataAnisette {
         var askedForCode = false
         Authentication.codeTrace = { event in Task { @MainActor in StrataRefreshLog.add("sign-in code: " + event) } }
         do {
-            let (account, session) = try await AppleAPI.shared.authenticate(appleID: email, password: password, anisetteData: anisette) { [weak self] callback in
+            let (account, session) = try await AppleAPI.shared.authenticate(appleID: email, password: password, anisetteData: anisette, renewData: { await StrataAnisette.renewed(route: used, serial: anisette.deviceSerialNumber) }) { [weak self] callback in
                 await MainActor.run {
                     guard let self else { callback(nil); return }
                     askedForCode = true
@@ -261,8 +279,14 @@ enum StrataAnisette {
         }
     }
     func submitCode() {
-        let value = code.trimmingCharacters(in: .whitespaces)
-        guard value.count == 6, let callback = verification else { return }
+        // Pasted codes can have a space in the middle, and some keyboards type other digits.
+        let value = code.compactMap(\.wholeNumberValue).map(String.init).joined()
+        guard let callback = verification else { return }
+        guard value.count == 6 else {   // the question has just closed, so ask again instead of waiting forever
+            status = "The code has 6 digits. Enter it again."
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { if self.verification != nil { self.needsCode = true } }
+            return
+        }
         verification = nil; needsCode = false; callback(value)
     }
     func resendCode() {
@@ -382,20 +406,18 @@ enum StrataAnisette {
     @Published private(set) var refreshing = false
     @Published private(set) var refreshProgress = 0.0
 
-    /// Renews Strata's 7-day profiles (or signs Strata again when its certificate changed). Apps and data stay.
-    func refreshStrata() {
-        guard !refreshing, !busy else { return }
-        StrataAutoRefresh.shared.run()
-    }
-    /// The refresh with its progress shown here; used by the account screen, the reminder and Settings → Refresh.
-    func runRefresh(interactive: Bool = true) async throws -> String {
+    /// The refresh with its progress shown here; used by Sideload & Refresh, the reminder and automatic refresh.
+    func runRefresh(_ scope: StrataRefreshScope = .all, interactive: Bool = true) async throws -> String {
         guard !refreshing else { throw StrataAddonError("A Strata refresh is already running.") }
         refreshing = true; refreshProgress = 0
         // Keeps a refresh you started going when you leave Strata.
         let keepAlive = interactive ? AVAudioPlayerKeepAlive() : nil; keepAlive?.start()
         defer { refreshing = false; keepAlive?.stop() }
         do {
-            let message = try await renew(interactive: interactive) { [weak self] step, fraction in self?.status = step; self?.refreshProgress = fraction }
+            let report: @MainActor (String, Double) -> Void = { [weak self] step, fraction in self?.status = step; self?.refreshProgress = fraction }
+            let message: String
+            if case .app(let id) = scope { message = try await renewHomeScreenApp(id, report: report) }
+            else { message = try await renew(interactive: interactive, others: scope == .all, report: report) }
             status = message
             return message
         } catch let error as StrataMobileDataError { status = error.localizedDescription; throw error }
@@ -515,6 +537,7 @@ struct StrataAppleAccountView: View {
 
     var body: some View {
         Form {
+            Section { HStack { Spacer(); StrataAccountPictureButton(size: 96); Spacer() } }.listRowBackground(Color.clear)
             Section("This install") {
                 row("Team", install.teamName.map { "\($0) (\(install.teamID ?? ""))" } ?? "Unknown")
                 row("Signature valid until", expiration.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "Unknown")
@@ -574,20 +597,6 @@ struct StrataAppleAccountView: View {
                             if let date = id.expirationDate { Text("Expires " + date.formatted(date: .abbreviated, time: .omitted)).font(.caption2).foregroundStyle(.secondary) }
                         }
                     }
-                }
-            }
-            Group {
-                Section {
-                    if account.refreshing {
-                        ProgressView(value: account.refreshProgress)
-                    } else {
-                        Button { account.refreshStrata() } label: { Label("Refresh Strata now", systemImage: "arrow.triangle.2.circlepath") }
-                            .disabled(!account.signedIn || account.busy)
-                            .accessibilityIdentifier("account.refresh")
-                        if !account.signedIn { Text("Sign in above first.").font(.footnote).foregroundStyle(.secondary) }
-                    }
-                } header: { Text("Refresh") } footer: {
-                    Text("Gets new 7-day profiles from Apple and installs them through \(StrataVPN.name), so connect it first. It takes seconds and keeps all your apps and data. If the certificate changed, Strata signs itself again instead and closes when iOS replaces it; open it again.")
                 }
             }
             if account.busy { Section { ProgressView() } }

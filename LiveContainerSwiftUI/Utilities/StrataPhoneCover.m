@@ -14,23 +14,38 @@ static BOOL StrataIsAirPlay(UIScreen *screen) {
     id identity = [screen respondsToSelector:NSSelectorFromString(@"displayIdentity")] ? [screen valueForKey:@"displayIdentity"] : nil;
     return [identity respondsToSelector:NSSelectorFromString(@"isAirPlayDisplay")] && [[identity valueForKey:@"isAirPlayDisplay"] boolValue];
 }
+CGFloat StrataShareFor(NSString *choice) {
+    // "native" and "fullhd" are from 5.0.
+    if ([choice isEqualToString:@"native"]) return 1;
+    double percent = choice.doubleValue;
+    return percent >= 20 && percent <= 100 ? percent / 100 : 0;
+}
+// A mode of another shape would leave black bars.
+static BOOL StrataSameShape(CGSize a, CGSize b) { return a.height < 1 || b.height < 1 || fabs(a.width / a.height - b.width / b.height) <= 0.02; }
+static CGFloat StrataLineCount(CGSize size) { return MIN(size.width, size.height); }
+CGSize StrataFullPixels(UIScreen *screen) {
+    CGSize full = StrataPixels(screen), usual = (screen.preferredMode ?: screen.currentMode).size;
+    if (screen == UIScreen.mainScreen) return full;
+    for (UIScreenMode *mode in screen.availableModes) if (StrataSameShape(mode.size, usual) && StrataLineCount(mode.size) > StrataLineCount(full)) full = mode.size;
+    return full;
+}
 CGFloat StrataLinesFor(UIScreen *screen, NSString *choice) {
-    if ([choice isEqualToString:@"native"]) return 0;
-    if ([choice isEqualToString:@"fullhd"]) return 1080;
-    CGSize size = StrataPixels(screen);
+    CGFloat share = StrataShareFor(choice);
+    CGSize size = share > 0 ? StrataFullPixels(screen) : StrataPixels(screen);
+    if (share > 0) return round(StrataLineCount(size) * share);
     if (!StrataIsAirPlay(screen) || size.width < 1 || size.height < 1) return 0;
     return round(sqrt(3200000 * MIN(size.width, size.height) / MAX(size.width, size.height)));
 }
-void StrataUseBestMode(UIScreen *screen, CGFloat most) {
+void StrataUseBestMode(UIScreen *screen, NSString *choice) {
     if (screen == UIScreen.mainScreen) return;
     CGSize usual = (screen.preferredMode ?: screen.currentMode).size;
-    UIScreenMode *best = nil; CGFloat pixelsOfBest = 0;
+    // Chosen: the smallest mode that still shows every pixel drawn. Automatic: the largest, or over AirPlay the largest that isn't too much.
+    BOOL chosen = StrataShareFor(choice) > 0; CGFloat lines = StrataLinesFor(screen, choice);
+    UIScreenMode *best = nil;
     for (UIScreenMode *mode in screen.availableModes) {
-        CGSize size = mode.size; CGFloat pixels = size.width * size.height;
-        if (most > 0 && MIN(size.width, size.height) > most) continue;
-        // A mode of another shape would leave black bars.
-        if (usual.height > 0 && size.height > 0 && fabs(size.width / size.height - usual.width / usual.height) > 0.02) continue;
-        if (pixels > pixelsOfBest || (pixels == pixelsOfBest && mode == screen.preferredMode)) { pixelsOfBest = pixels; best = mode; }
+        CGFloat now = StrataLineCount(mode.size), before = StrataLineCount(best.size);
+        if (!StrataSameShape(mode.size, usual) || (chosen ? now < lines : lines > 0 && now > lines)) continue;
+        if (!best || (chosen ? now < before : now > before) || (now == before && mode == screen.preferredMode)) best = mode;
     }
     if (best && !CGSizeEqualToSize(best.size, screen.currentMode.size)) screen.currentMode = best;
     if (screen.overscanCompensation != UIScreenOverscanCompensationNone) screen.overscanCompensation = UIScreenOverscanCompensationNone;

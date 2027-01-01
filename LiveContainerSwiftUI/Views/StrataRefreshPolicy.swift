@@ -20,6 +20,19 @@ enum StrataRefreshPolicy {
         max(due(lastSuccess: lastSuccess, expiry: expiry, days: days), (lastAttempt ?? .distantPast).addingTimeInterval(retryInterval), now.addingTimeInterval(60))
     }
 
+    // MARK: Time left
+
+    /// What the button next to an app says. Days are counted like on a calendar: a new signature has 7.
+    static func timeLeft(now: Date, expiry: Date, calendar: Calendar = .current) -> String {
+        let left = expiry.timeIntervalSince(now)
+        if left <= 0 { return "Expired" }
+        if left < 86_400 { let hours = Int(left / 3_600); return hours < 1 ? "\(max(1, Int(left / 60))) min" : hours == 1 ? "1 hour" : "\(hours) hours" }
+        // Close to the end the calendar would promise more than there is.
+        if left < 172_800 { return "1 day" }
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: expiry)).day ?? 0
+        return "\(days) days"
+    }
+
     // MARK: Reminders
 
     enum Notice: String, CaseIterable { case waiting, twoDays, oneDay, lastHours }

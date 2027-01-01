@@ -50,6 +50,10 @@ class StrataPhoneAppInfo: LCAppInfo {
         iconCache.setObject(result, forKey: key)
         return result
     }
+    /// Only an icon Strata has saved itself, else a letter: iOS answers with a blank grid for apps it doesn't tell about.
+    nonisolated static func savedIcon(for bundleIdentifier: String?, name: String) -> UIImage {
+        bundleIdentifier.flatMap { UIImage(contentsOfFile: iconDirectory.appendingPathComponent($0 + ".png").path) } ?? letterTile(name)
+    }
     static func invalidateIcons() { iconCache.removeAllObjects(); catalogCache = nil }
     nonisolated private static func letterTile(_ name: String) -> UIImage {
         let hue = CGFloat(abs(name.hashValue % 360)) / 360

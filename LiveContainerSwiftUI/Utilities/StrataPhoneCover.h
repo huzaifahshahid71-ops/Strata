@@ -31,11 +31,16 @@ typedef NS_ENUM(NSInteger, StrataPad) { StrataPadAsk, StrataPadLeft, StrataPadRi
 
 /// The size of a display in its own pixels.
 CGSize StrataPixels(UIScreen *screen);
-/// The most lines to draw on this display, or 0 for all it has. choice: "native", "fullhd", or nil for automatic: over
-/// AirPlay, where the iPhone also has to turn every picture into video, about as many pixels as the iPhone's own screen.
+/// The display's whole resolution, also while it is in a smaller mode.
+CGSize StrataFullPixels(UIScreen *screen);
+/// How many lines to draw on this display, or 0 for all. choice: a share of its whole resolution in percent, such as "50",
+/// or nil for automatic: over AirPlay, where the iPhone also has to turn every picture into video, about as many pixels as
+/// the iPhone's own screen.
 CGFloat StrataLinesFor(UIScreen *screen, NSString *_Nullable choice);
-/// Switches a display to its sharpest mode of the same shape and to the whole picture. Call before a window is there.
-void StrataUseBestMode(UIScreen *screen, CGFloat most);
+/// The chosen share, 0.2 to 1, or 0 for automatic.
+CGFloat StrataShareFor(NSString *_Nullable choice);
+/// Switches a display to the mode of its own shape that fits the choice, and to the whole picture.
+void StrataUseBestMode(UIScreen *screen, NSString *_Nullable choice);
 /// Draws a window's text and pictures with so many pixels per point; 0 is the iPhone's own.
 void StrataDrawWindow(UIWindow *window, CGFloat scale);
 

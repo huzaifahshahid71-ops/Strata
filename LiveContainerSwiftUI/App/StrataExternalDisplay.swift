@@ -8,16 +8,18 @@ import UIKit
 /// in Strata live in that window too and are told the same size and scale (TweakLoader).
 @MainActor final class StrataExternalDisplay: NSObject, ObservableObject {
     static let shared = StrataExternalDisplay()
-    nonisolated static let enabledKey = "StrataExternalDisplay", zoomKey = "StrataExternalZoom", fullMemoryKey = "StrataExternalFullMemory", phoneOffKey = "StrataPhoneScreenOff", resolutionKey = "StrataExternalResolution"
+    nonisolated static let enabledKey = "StrataExternalDisplay", zoomKey = "StrataExternalZoom", besideKey = "StrataExternalBeside", phoneOffKey = "StrataPhoneScreenOff", resolutionKey = "StrataExternalResolution"
     /// Read by code outside the main actor; written only on the main thread.
     nonisolated(unsafe) private(set) static var active = false
 
     /// Apps run beside Strata, which shows them on the display. With "Full memory" (iOS 27) they open in Strata's own
     /// process as usual and fill the display themselves (TweakLoader/StrataGuestDisplay.m).
     nonisolated static var needsSeparateProcess: Bool { active && !fullMemory }
+    /// Apps open as full apps in Strata's place, also when windows or seamless switching are the usual way.
+    nonisolated static var needsFullApp: Bool { active && fullMemory }
     nonisolated static var fullMemorySupported: Bool { if #available(iOS 27.0, *) { return true }; return false }
-    nonisolated static var fullMemory: Bool { fullMemorySupported && LCUtils.appGroupUserDefault.bool(forKey: fullMemoryKey) }
-    func setFullMemory(_ on: Bool) { objectWillChange.send(); LCUtils.appGroupUserDefault.set(on, forKey: Self.fullMemoryKey) }
+    nonisolated static var fullMemory: Bool { fullMemorySupported && !LCUtils.appGroupUserDefault.bool(forKey: besideKey) }
+    func setFullMemory(_ on: Bool) { objectWillChange.send(); LCUtils.appGroupUserDefault.set(!on, forKey: Self.besideKey) }
 
     /// The iPhone's own screen goes black while the display shows the picture (also read by TweakLoader).
     var phoneOff: Bool {
@@ -31,20 +33,23 @@ import UIKit
         var title: String { switch self { case .larger: return "Larger"; case .standard: return "Standard"; case .more: return "More Space" } }
         var level: Int32 { switch self { case .larger: return 0; case .standard: return 1; case .more: return 2 } }
     }
-    /// How many of the display's pixels are drawn (StrataLinesFor).
-    enum Resolution: String, CaseIterable, Identifiable {
-        case automatic, native, fullhd
-        var id: String { rawValue }
-        var title: String { switch self { case .automatic: return "Automatic"; case .native: return "Display's Own"; case .fullhd: return "Full HD" } }
-    }
-    var resolution: Resolution {
-        get { Resolution(rawValue: LCUtils.appGroupUserDefault.string(forKey: Self.resolutionKey) ?? "") ?? .automatic }
+    /// How much of the display's width and height apps draw, in percent; 0 is automatic (StrataLinesFor).
+    var renderScale: Int {
+        get { Int((StrataShareFor(LCUtils.appGroupUserDefault.string(forKey: Self.resolutionKey)) * 100).rounded()) }
         set {
-            objectWillChange.send(); LCUtils.appGroupUserDefault.set(newValue.rawValue, forKey: Self.resolutionKey)
-            if let screen = scene?.screen { StrataUseBestMode(screen, StrataLinesFor(screen, newValue.rawValue)) }
+            objectWillChange.send()
+            if newValue > 0 { LCUtils.appGroupUserDefault.set(String(newValue), forKey: Self.resolutionKey) } else { LCUtils.appGroupUserDefault.removeObject(forKey: Self.resolutionKey) }
+            if let screen = scene?.screen { StrataUseBestMode(screen, resolution) }
             update()
         }
     }
+    private var resolution: String? { LCUtils.appGroupUserDefault.string(forKey: Self.resolutionKey) }
+    func renderScaleTitle(_ percent: Int) -> String {
+        guard percent > 0 else { return "Automatic" }
+        guard pixels.width > 0 else { return "\(percent)%" }
+        return "\(percent)% · \(Int((max(pixels.width, pixels.height) * CGFloat(percent) / 100).rounded())) × \(Int((min(pixels.width, pixels.height) * CGFloat(percent) / 100).rounded()))"
+    }
+    @Published private(set) var pixels = CGSize.zero
     @Published private(set) var connected = false
     @Published private(set) var screenText = ""
     static var supported: Bool { portalClass != nil }
@@ -101,11 +106,11 @@ import UIKit
     func connect(_ scene: UIWindowScene) {
         self.scene = scene
         guard enabled, Self.supported, window == nil else { return }
-        StrataUseBestMode(scene.screen, StrataLinesFor(scene.screen, resolution.rawValue))
+        StrataUseBestMode(scene.screen, resolution)
         let window = UIWindow(windowScene: scene), controller = UIViewController()
-        controller.view.backgroundColor = .black; controller.view.clipsToBounds = true
-        controller.view.addSubview(stage)
+        controller.view.backgroundColor = .black; window.backgroundColor = .black
         window.rootViewController = controller; window.isHidden = false
+        window.addSubview(stage) // not in the root view, which UIKit can turn
         self.window = window
         idleTimer = UIApplication.shared.isIdleTimerDisabled
         UIApplication.shared.isIdleTimerDisabled = true
@@ -139,13 +144,16 @@ import UIKit
         guard display.width > 0, display.height > 0 else { return }
         // Apps that only support portrait keep the iPhone's own shape and are centred on the display.
         let landscape = phone.width >= phone.height
-        let pixels = StrataPixels(window.screen)
-        let layout = StrataLayoutForDisplay(pixels, UIDevice.current.userInterfaceIdiom == .pad, zoom.level, StrataLinesFor(window.screen, resolution.rawValue))
+        let pixels = StrataPixels(window.screen), full = StrataFullPixels(window.screen)
+        if self.pixels != full { self.pixels = full; screenText = "\(Int(max(full.width, full.height))) × \(Int(min(full.width, full.height)))" }
+        // Strata itself always stays sharp; the render scale is for the apps.
+        let tablet = UIDevice.current.userInterfaceIdiom == .pad
+        let layout = StrataLayoutForDisplay(pixels, tablet, zoom.level, StrataLinesFor(window.screen, nil))
+        let apps = StrataLayoutForDisplay(pixels, tablet, zoom.level, StrataLinesFor(window.screen, resolution))
         let size = landscape ? layout.size : phone
-        let next = [Double(size.width), Double(size.height), Double(layout.scale)]
+        let next = [Double(size.width), Double(size.height), Double(apps.scale)]
         if landscape, told != next {
             told = next; LCUtils.appGroupUserDefault.set(next, forKey: Self.guestKey)
-            screenText = "\(Int(max(pixels.width, pixels.height))) × \(Int(min(pixels.width, pixels.height)))"
         }
         StrataDrawWindow(source, landscape ? layout.scale : 0)
         let scale = min(phone.width / size.width, phone.height / size.height)
@@ -237,14 +245,16 @@ struct StrataExternalDisplaySettings: View {
                 Picker("Size", selection: Binding(get: { display.zoom }, set: { display.zoom = $0 })) { ForEach(StrataExternalDisplay.Zoom.allCases) { Text($0.title).tag($0) } }.pickerStyle(.segmented)
             } header: { Text("Size of text and icons") } footer: { Text("More Space shows more at once. The resolution stays the same.") }
             Section {
-                Picker("Resolution", selection: Binding(get: { display.resolution }, set: { display.resolution = $0 })) { ForEach(StrataExternalDisplay.Resolution.allCases) { Text($0.title).tag($0) } }.pickerStyle(.segmented).accessibilityIdentifier("display.resolution")
-            } header: { Text("Resolution") } footer: { Text("Automatic uses every pixel of a display on a cable. Over AirPlay it draws about as many pixels as this device's own screen, so that everything stays smooth. Choose Full HD if a heavy game is still slow. It counts for apps you open afterwards.") }
+                Picker("Render scale", selection: Binding(get: { display.renderScale }, set: { display.renderScale = $0 })) {
+                    ForEach([0] + Array(stride(from: 100, through: 20, by: -10)), id: \.self) { Text(display.renderScaleTitle($0)).tag($0) }
+                }.pickerStyle(.menu).accessibilityIdentifier("display.renderScale")
+            } header: { Text("Render scale of apps") } footer: { Text("How much of the display's resolution apps and games draw. 100% is exactly the display's own pixels. Lower is faster and less sharp; the picture always fills the display. Automatic draws everything on a cable, and over AirPlay about as many pixels as this device's own screen. It counts for apps you open afterwards.") }
             if StrataExternalDisplay.fullMemorySupported {
                 Section {
                     Picker("Open apps", selection: Binding(get: { StrataExternalDisplay.fullMemory }, set: { display.setFullMemory($0) })) {
-                        Text("Beside Strata").tag(false); Text("With Full Memory").tag(true)
+                        Text("As Full Apps").tag(true); Text("Beside Strata").tag(false)
                     }.pickerStyle(.inline).labelsHidden().accessibilityIdentifier("display.memory")
-                } header: { Text("Open apps") } footer: { Text("Beside Strata is the standard way and suits most apps. If a heavy game closes because it runs out of memory, try With Full Memory: the game replaces Strata while it runs. With Seamless App Switching on, or in a multitasking window, apps always run beside Strata.") }
+                } header: { Text("Open apps") } footer: { Text("As Full Apps gives an app all the memory iOS allows: it takes Strata's place while it runs. Beside Strata switches faster between apps, but they get less memory. Apps that use Built-in JIT always open beside Strata.") }
             }
         }
     }
